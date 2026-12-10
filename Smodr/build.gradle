@@ -15,7 +15,7 @@ buildscript {
     }
     dependencies {
         classpath 'com.android.tools.build:gradle:9.5.3'
-        classpath 'org.jetbrains.kotlin:kotlin-gradle-plugin:2.4.21'
+        classpath 'org.jetbrains.kotlin:kotlin-gradle-plugin:2.5.0'
         classpath 'com.google.gms:google-services:4.6.0'
         classpath 'com.google.firebase:firebase-crashlytics-gradle:3.0.8'
         classpath 'com.google.firebase:perf-plugin:2.0.2'
@@ -104,7 +104,7 @@ dependencies {
     annotationProcessor 'androidx.room:room-compiler:2.8.5'
     testImplementation 'androidx.room:room-testing:2.8.5'
     testImplementation 'junit:junit:4.13.2'
-    testImplementation 'org.jetbrains.kotlin:kotlin-test-junit:2.4.21'
+    testImplementation 'org.jetbrains.kotlin:kotlin-test-junit:2.5.0'
     debugImplementation 'com.squareup.leakcanary:leakcanary-android:2.14'
     implementation 'androidx.legacy:legacy-support-v4:1.0.0'
     // Instrumentation tests disabled for now; dependencies removed
