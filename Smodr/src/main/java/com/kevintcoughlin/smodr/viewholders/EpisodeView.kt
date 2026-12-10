@@ -7,7 +7,8 @@ import com.cascadiacollections.jamoka.adapter.BinderRecyclerAdapter
 import com.kevintcoughlin.smodr.R
 import com.kevintcoughlin.smodr.databinding.ItemListEpisodeLayoutBinding
 import com.kevintcoughlin.smodr.models.Item
-import java.time.ZonedDateTime
+import java.time.OffsetDateTime
+import java.time.ZoneOffset
 import java.time.format.DateTimeFormatter
 import java.util.Locale
 
@@ -57,7 +58,46 @@ class EpisodeView : BinderRecyclerAdapter.ViewHolderBinder<Item, EpisodeViewHold
     }
 
     companion object {
-        private val dateFormatInput = DateTimeFormatter.RFC_1123_DATE_TIME
+        private val RFC_822 = Regex(
+            "^(?:[A-Za-z]{3},\\s*)?(\\d{1,2})\\s+([A-Za-z]{3})\\s+(\\d{2}|\\d{4})\\s+" +
+                "(\\d{1,2}):(\\d{2})(?::(\\d{2}))?(?:\\s+([+-]\\d{4}|[A-Za-z]{1,5}))?$",
+        )
+        private val MONTHS = listOf("jan", "feb", "mar", "apr", "may", "jun", "jul", "aug", "sep", "oct", "nov", "dec")
+
+        // RFC 822 zone names; anything else (military letters, unknown) reads as UTC.
+        private val ZONES = mapOf(
+            "edt" to -4, "est" to -5, "cdt" to -5, "cst" to -6,
+            "mdt" to -6, "mst" to -7, "pdt" to -7, "pst" to -8,
+        )
+
+        /**
+         * Parses a feed date leniently: RFC 822/1123 with or without the weekday (a
+         * wrong weekday is ignored, as feeds often get it wrong), two- or four-digit
+         * years, optional seconds, numeric offsets or zone names, surrounding
+         * whitespace; or ISO 8601 as Atom uses. Returns null when it is not a date.
+         */
+        fun parsePubDate(dateTimeString: String?): OffsetDateTime? {
+            val text = dateTimeString?.trim().orEmpty()
+            if (text.isEmpty()) return null
+            runCatching { return OffsetDateTime.parse(text) }
+            val match = RFC_822.matchEntire(text) ?: return null
+            val (day, mon, yr, hour, minute) = match.destructured
+            val second = match.groupValues[6]
+            val zone = match.groupValues[7]
+            val month = MONTHS.indexOf(mon.lowercase()) + 1
+            if (month == 0) return null
+            val year = yr.toInt().let { if (yr.length == 2) (if (it < 50) 2000 + it else 1900 + it) else it }
+            val offset = when {
+                zone.startsWith("+") || zone.startsWith("-") -> runCatching { ZoneOffset.of(zone) }.getOrNull() ?: return null
+                else -> ZoneOffset.ofHours(ZONES[zone.lowercase()] ?: 0)
+            }
+            return runCatching {
+                OffsetDateTime.of(
+                    year, month, day.toInt(), hour.toInt(), minute.toInt(),
+                    if (second.isEmpty()) 0 else second.toInt(), 0, offset,
+                )
+            }.getOrNull()
+        }
 
         private fun dateFormatOutput(): DateTimeFormatter =
             DateTimeFormatter.ofPattern("dd MMM", Locale.getDefault())
@@ -70,10 +110,7 @@ class EpisodeView : BinderRecyclerAdapter.ViewHolderBinder<Item, EpisodeViewHold
          * @return A localized date string or empty string if invalid.
          */
         fun formatDate(dateTimeString: String?): String {
-            if (dateTimeString.isNullOrBlank()) return ""
-            return runCatching {
-                ZonedDateTime.parse(dateTimeString, dateFormatInput).format(dateFormatOutput())
-            }.getOrDefault("")
+            return parsePubDate(dateTimeString)?.format(dateFormatOutput()).orEmpty()
         }
     }
 }
