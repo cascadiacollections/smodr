@@ -3,11 +3,11 @@ buildscript {
     repositories {
         google()
         mavenCentral()
-        maven { url "https://repo1.maven.org/maven2/" }
+        maven { url = "https://repo1.maven.org/maven2/" }
     }
     dependencies {
         classpath 'com.google.gms:google-services:4.6.0'
-        classpath 'com.android.tools.build:gradle:8.13.2'
+        classpath 'com.android.tools.build:gradle:9.5.3'
         classpath "org.jetbrains.kotlin:kotlin-gradle-plugin:$kotlin_version"
     }
 }
@@ -33,16 +33,15 @@ subprojects {
         }
     }
 
-    // androidx.lifecycle 2.11.0 requires compileSdk 37 + AGP 9.1.0; this project
-    // builds against compileSdk 36 / AGP 8.13.2. Because the lifecycle artifacts
-    // form an atomic version group and play-services-oss-licenses pulls in the
-    // Compose lifecycle variants transitively, a direct-dependency pin isn't
-    // enough — force the whole group to the newest 36-compatible release.
+    // Lifecycle artifacts are an atomic version group, and play-services-oss-licenses
+    // pulls the Compose lifecycle variants transitively. Keep the whole group on the
+    // newest stable release. 2.11.x needs compileSdk 37 and AGP 9.1+, which this
+    // project now uses.
     configurations.all {
         resolutionStrategy.eachDependency { details ->
             if (details.requested.group == 'androidx.lifecycle') {
-                details.useVersion '2.10.0'
-                details.because 'lifecycle 2.11.0 requires compileSdk 37 / AGP 9.1.0'
+                details.useVersion '2.11.1'
+                details.because 'align androidx.lifecycle on the newest stable release'
             }
         }
     }

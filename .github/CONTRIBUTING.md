@@ -42,7 +42,7 @@ Please read [CODE_OF_CONDUCT.md](../CODE_OF_CONDUCT.md) before contributing.
 
 - **Android Studio**: Latest stable version
 - **JDK**: Version 17 or higher
-- **Android SDK**: compileSdk 36 (the app's minSdk is 33)
+- **Android SDK**: compileSdk 37 (the app's minSdk is 33; targetSdk is 36)
 - **Kotlin**: Latest stable version
 
 ### Building the Project
