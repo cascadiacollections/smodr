@@ -119,7 +119,10 @@ class MediaService : Service(), MediaPlayer.OnErrorListener, MediaPlayer.OnPrepa
 
     override fun forward() {
         mediaPlayer.run {
-            val newPosition = min(currentPosition + SEEK_INTERVAL, duration)
+            // duration is -1 while unknown (streams, some VBR files): seeking to it
+            // restarted the episode.
+            val target = currentPosition + SEEK_INTERVAL
+            val newPosition = if (duration > 0) min(target, duration) else target
             seekTo(newPosition)
         }
     }

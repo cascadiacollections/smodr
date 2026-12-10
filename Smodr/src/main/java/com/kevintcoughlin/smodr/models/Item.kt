@@ -50,10 +50,10 @@ data class Item(
      * HTTP links are automatically upgraded to HTTPS.
      */
     override val uri: Uri?
-        get() = origEnclosureLink?.run {
+        get() = origEnclosureLink?.trim()?.run {
             when {
-                startsWith("https://") -> this.toUri()
-                startsWith("http://") -> "https://${substring(7)}".toUri()
+                startsWith("https://", ignoreCase = true) -> "https://${substring(8)}".toUri()
+                startsWith("http://", ignoreCase = true) -> "https://${substring(7)}".toUri()
                 else -> null
             }
         }
