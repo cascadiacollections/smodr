@@ -29,6 +29,9 @@ private class StrictPlayer : PlayerEngine<String> {
     val racedCalls = mutableListOf<String>()
     val sources = mutableListOf<String>()
     var failSetDataSource = false
+
+    /** Runs before each valid start(), to check what holds when the player starts. */
+    var beforeStart: () -> Unit = {}
     lateinit var controller: PlaybackController<String>
     private val posted = ArrayDeque<() -> Unit>()
 
@@ -60,6 +63,7 @@ private class StrictPlayer : PlayerEngine<String> {
 
     override fun start() =
         require("start", S.PREPARED, S.STARTED, S.PAUSED, S.COMPLETED) {
+            beforeStart()
             if (state == S.COMPLETED) position = 0
             state = S.STARTED
         }
@@ -118,7 +122,21 @@ private class StrictPlayer : PlayerEngine<String> {
         if (state == S.STARTED) position += ms
     }
 
+    /** The episode plays to its end: a real player then reports the position as the duration. */
     fun reachEnd(): Boolean {
+        if (state != S.STARTED) return false
+        if (length > 0) position = length
+        state = S.COMPLETED
+        posted += { controller.onCompletion() }
+        return true
+    }
+
+    /**
+     * The connection drops mid-episode: once the buffered audio runs out, MediaPlayer reports
+     * completion at that point (seen on a Pixel 10, Android 17, with a local server stopped
+     * 51 s into a 600 s file).
+     */
+    fun cutOff(): Boolean {
         if (state != S.STARTED) return false
         state = S.COMPLETED
         posted += { controller.onCompletion() }
@@ -160,6 +178,46 @@ private class RecordingListener : MediaService.IPlaybackListener {
     override fun onStartPlayback() { events += "start" }
     override fun onStopPlayback() { events += "stop" }
     override fun onCompletion() { events += "complete" }
+}
+
+/**
+ * Audio focus as `AudioManager` hands it out: a granted request stays registered until it is
+ * abandoned, and only a registered request hears about losses and gains.
+ */
+private class FakeFocus : AudioFocus {
+    var grant = true
+    var registered = false
+    var lost = false
+    var requests = 0
+    var abandons = 0
+    lateinit var controller: PlaybackController<String>
+
+    override fun request(): Boolean {
+        requests++
+        if (!grant) return false
+        registered = true
+        lost = false
+        return true
+    }
+
+    override fun abandon() {
+        abandons++
+        registered = false
+        lost = false
+    }
+
+    fun lose(transient: Boolean) {
+        check(registered) { "only a registered request loses focus" }
+        lost = true
+        if (!transient) registered = false
+        controller.onAudioFocusLost(transient)
+    }
+
+    fun gain() {
+        check(registered && lost) { "only a registered request that lost focus regains it" }
+        lost = false
+        controller.onAudioFocusGained()
+    }
 }
 
 class PlaybackControllerTest {
@@ -367,6 +425,57 @@ class PlaybackControllerTest {
     }
 
     @Test
+    fun `a stream cut off mid-episode keeps its place instead of completing`() {
+        playToStarted()
+        player.play(95_000)
+        assertTrue(player.cutOff())
+        player.drain()
+
+        assertEquals(State.IDLE, controller.state)
+        assertEquals("not reported as finished", listOf("start", "stop"), listener.events)
+        assertTrue(controller.hasEpisode)
+        assertEquals("the media session and the UI show where play resumes", 95_000, controller.currentPosition)
+
+        controller.resume()
+        assertEquals(listOf("https://example.com/a.mp3", "https://example.com/a.mp3"), player.sources)
+        player.finishPreparing()
+        player.drain()
+        assertEquals(State.STARTED, controller.state)
+        assertEquals(95_000, player.position)
+        assertNoViolations()
+    }
+
+    @Test
+    fun `an early end at the same spot twice is the real end`() {
+        // A VBR file without a seek table: MediaPlayer overestimates the duration, so the real
+        // end comes before it. Retrying ends there again; then it is finished.
+        playToStarted()
+        player.play(95_000)
+        player.cutOff()
+        player.drain()
+        controller.resume()
+        player.finishPreparing()
+        player.drain()
+        player.play(1_000)
+        player.cutOff()
+        player.drain()
+
+        assertEquals(State.COMPLETED, controller.state)
+        assertEquals(listOf("start", "stop", "start", "complete"), listener.events)
+        assertNoViolations()
+    }
+
+    @Test
+    fun `an end within the tolerance of the duration completes`() {
+        playToStarted()
+        player.play(598_000)
+        player.cutOff()
+        player.drain()
+        assertEquals(State.COMPLETED, controller.state)
+        assertEquals(listOf("start", "complete"), listener.events)
+    }
+
+    @Test
     fun `an unreadable source is logged and leaves the player idle`() {
         player.failSetDataSource = true
         controller.play("https://example.com/missing.mp3")
@@ -401,6 +510,199 @@ class PlaybackControllerTest {
         controller.release()
         assertEquals(StrictPlayer.S.END, player.state)
         assertNoViolations()
+    }
+
+    private val focus = FakeFocus()
+    private val focusedPlayer = StrictPlayer()
+    private val focusedListener = RecordingListener()
+    private val focused = PlaybackController(focusedPlayer, focus).also {
+        focusedPlayer.controller = it
+        focus.controller = it
+        it.listener = focusedListener
+    }
+
+    private fun focusedToStarted() {
+        focused.play("https://example.com/a.mp3")
+        focusedPlayer.finishPreparing()
+        focusedPlayer.drain()
+    }
+
+    @Test
+    fun `playback starts only once audio focus is granted`() {
+        focus.grant = false
+        focusedToStarted()
+        assertEquals(1, focus.requests)
+        assertEquals(StrictPlayer.S.PREPARED, focusedPlayer.state)
+        assertFalse(focused.isPlaying)
+        assertEquals(listOf("stop"), focusedListener.events)
+
+        focus.grant = true
+        focused.resume()
+        assertTrue(focused.isPlaying)
+        assertTrue(focus.registered)
+        assertEquals(emptyList<String>(), focusedPlayer.violations)
+    }
+
+    @Test
+    fun `a call pauses playback and it resumes when the call ends`() {
+        focusedToStarted()
+        focusedPlayer.play(42_000)
+        focus.lose(transient = true)
+        assertEquals(StrictPlayer.S.PAUSED, focusedPlayer.state)
+        assertTrue("the request stays registered to hear the gain", focus.registered)
+        assertTrue("the service stays in the foreground meanwhile", focused.isWaitingForFocus)
+
+        focus.gain()
+        assertFalse(focused.isWaitingForFocus)
+        assertEquals(StrictPlayer.S.STARTED, focusedPlayer.state)
+        assertEquals(42_000, focusedPlayer.position)
+        assertEquals(listOf("start", "stop", "start"), focusedListener.events)
+        assertEquals(1, focus.requests)
+        assertEquals(emptyList<String>(), focusedPlayer.violations)
+    }
+
+    @Test
+    fun `pressing play during a call asks for focus again instead of playing over it`() {
+        focusedToStarted()
+        focus.lose(transient = true)
+        focus.grant = false
+        focused.resume()
+        assertEquals(StrictPlayer.S.PAUSED, focusedPlayer.state)
+        assertEquals(2, focus.requests)
+    }
+
+    @Test
+    fun `a pause during a call is kept when the call ends`() {
+        focusedToStarted()
+        focus.lose(transient = true)
+        focused.pause()
+        assertFalse(focus.registered)
+        assertFalse(focused.isWaitingForFocus)
+        assertEquals(1, focus.abandons)
+        // The system no longer calls back once abandoned; a stray gain must not resume either.
+        focused.onAudioFocusGained()
+        assertEquals(StrictPlayer.S.PAUSED, focusedPlayer.state)
+    }
+
+    @Test
+    fun `another app taking focus for good pauses and gives focus back`() {
+        focusedToStarted()
+        focus.lose(transient = false)
+        assertEquals(StrictPlayer.S.PAUSED, focusedPlayer.state)
+        assertEquals(1, focus.abandons)
+        focused.onAudioFocusGained()
+        assertFalse(focused.isPlaying)
+
+        focused.resume()
+        assertTrue(focused.isPlaying)
+        assertEquals(2, focus.requests)
+    }
+
+    @Test
+    fun `a transient loss while preparing holds the start until focus returns`() {
+        focusedToStarted()
+        focused.play("https://example.com/b.mp3")
+        focus.lose(transient = true)
+        focusedPlayer.finishPreparing()
+        focusedPlayer.drain()
+        assertEquals(StrictPlayer.S.PREPARED, focusedPlayer.state)
+
+        focus.gain()
+        assertEquals(StrictPlayer.S.STARTED, focusedPlayer.state)
+        assertEquals(emptyList<String>(), focusedPlayer.violations)
+    }
+
+    @Test
+    fun `pause, stop, completion, errors and release give focus back`() {
+        focusedToStarted()
+        focused.pause()
+        assertFalse(focus.registered)
+
+        focused.resume()
+        focused.stop()
+        assertFalse(focus.registered)
+
+        focused.resume()
+        focusedPlayer.finishPreparing()
+        focusedPlayer.drain()
+        assertTrue(focus.registered)
+        focusedPlayer.reachEnd()
+        focusedPlayer.drain()
+        assertFalse(focus.registered)
+
+        focused.resume()
+        assertTrue(focus.registered)
+        focusedPlayer.fail()
+        focusedPlayer.drain()
+        assertFalse(focus.registered)
+
+        focused.resume()
+        focusedPlayer.finishPreparing()
+        focusedPlayer.drain()
+        focused.release()
+        assertFalse(focus.registered)
+        assertEquals(focus.requests, focus.abandons)
+    }
+
+    @Test
+    fun `hasEpisode is true from the first play until release`() {
+        assertFalse(controller.hasEpisode)
+        controller.play("https://example.com/a.mp3")
+        assertTrue(controller.hasEpisode)
+        player.fail()
+        player.drain()
+        assertTrue("an episode that failed can be retried", controller.hasEpisode)
+        controller.stop()
+        assertTrue(controller.hasEpisode)
+        controller.release()
+        assertFalse(controller.hasEpisode)
+    }
+
+    @Test
+    fun `property - the player only runs while holding audio focus`() {
+        val seed = 0xF0C05L
+        val random = Random(seed)
+        repeat(4_000) { run ->
+            val player = StrictPlayer()
+            val focus = FakeFocus()
+            val controller = PlaybackController(player, focus).also {
+                player.controller = it
+                focus.controller = it
+                it.listener = RecordingListener()
+            }
+            val trace = mutableListOf<String>()
+            player.beforeStart = {
+                assertTrue("seed=$seed run=$run ops=$trace: started without focus", focus.registered && !focus.lost)
+            }
+            repeat(random.nextInt(1, 40)) {
+                val op = random.nextInt(14)
+                trace += op.toString()
+                when (op) {
+                    0 -> controller.play("https://example.com/${random.nextInt(3)}.mp3")
+                    1, 2 -> controller.resume()
+                    3 -> controller.pause()
+                    4 -> controller.stop()
+                    5, 6 -> player.finishPreparing()
+                    7 -> if (random.nextBoolean()) player.reachEnd() else player.cutOff()
+                    8 -> player.fail()
+                    9 -> if (focus.registered && !focus.lost) focus.lose(transient = true)
+                    10 -> if (focus.registered && !focus.lost) focus.lose(transient = false)
+                    11 -> if (focus.registered && focus.lost) focus.gain()
+                    12 -> focus.grant = random.nextInt(3) != 0
+                    else -> if (random.nextInt(20) == 0) controller.release()
+                }
+                if (random.nextBoolean()) player.drain()
+                val context = "seed=$seed run=$run ops=$trace"
+                assertEquals(context, emptyList<String>(), player.violations)
+                // Checked on the controller's view: a completion posted before a restart and
+                // delivered after it leaves the stub STARTED while the controller saw the end
+                // (a race no real tap sequence fits into; the start check above still holds).
+                if (player.pending == 0 && controller.isPlaying) {
+                    assertTrue("$context: playing without focus", focus.registered && !focus.lost)
+                }
+            }
+            player.drain()
+        }
     }
 
     @Test

@@ -11,7 +11,10 @@ import android.widget.SeekBar
 import androidx.appcompat.app.AppCompatActivity
 import androidx.appcompat.content.res.AppCompatResources
 import androidx.core.net.toUri
+import androidx.core.view.ViewCompat
+import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.isVisible
+import androidx.core.view.updatePadding
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.lifecycleScope
 import androidx.lifecycle.repeatOnLifecycle
@@ -62,9 +65,11 @@ class MainActivity : AppCompatActivity(), SeekBar.OnSeekBarChangeListener {
     private val serviceConnection = object : ServiceConnection {
         override fun onServiceConnected(className: ComponentName, service: IBinder) {
             val binder = service as MediaService.MediaServiceBinder
-            mediaService = binder.service?.also { mediaService ->
-                mediaService.setPlaybackListener(playbackListener)
-            }
+            val connected = binder.service ?: return
+            mediaService = connected
+            connected.setPlaybackListener(playbackListener)
+            // After the field is set: showing the state reads the duration through it.
+            showServiceState(connected)
         }
 
         // The binding stays registered (and must still be unbound) after the service's
@@ -118,6 +123,13 @@ class MainActivity : AppCompatActivity(), SeekBar.OnSeekBarChangeListener {
     // UI Setup
 
     private fun setupUI() {
+        // Edge-to-edge is enforced from targetSdk 35: keep the controls clear of the
+        // navigation bar and display cutouts.
+        ViewCompat.setOnApplyWindowInsetsListener(binding.player) { view, insets ->
+            val bars = insets.getInsets(WindowInsetsCompat.Type.systemBars() or WindowInsetsCompat.Type.displayCutout())
+            view.updatePadding(left = bars.left, right = bars.right, bottom = bars.bottom)
+            insets
+        }
         binding.apply {
             replay.setOnClickListener { handleRewindClick() }
             play.setOnClickListener { handleTogglePlaybackClick() }
@@ -157,6 +169,23 @@ class MainActivity : AppCompatActivity(), SeekBar.OnSeekBarChangeListener {
         data object Completed : PlaybackState()
     }
 
+    /**
+     * The service can be playing before this activity binds: after a rotation, or on coming
+     * back to the app. The player used to stay hidden then (or its progress froze), with no
+     * way to pause.
+     */
+    private fun showServiceState(service: MediaService) {
+        when {
+            service.isPlaying -> updatePlaybackState(PlaybackState.Playing)
+            service.hasEpisode -> {
+                updatePlayButton(isPlaying = false)
+                binding.seekbar.max = service.duration
+                binding.player.isVisible = true
+                updateSeekProgress()
+            }
+        }
+    }
+
     private fun updatePlaybackState(state: PlaybackState) {
         when (state) {
             is PlaybackState.Playing -> {
@@ -187,9 +216,9 @@ class MainActivity : AppCompatActivity(), SeekBar.OnSeekBarChangeListener {
         } else {
             R.drawable.ic_round_play_arrow_24
         }
-        binding.play.setImageDrawable(
-            AppCompatResources.getDrawable(applicationContext, drawableRes),
-        )
+        // The activity's context, so the icon is tinted for its (day or night) theme like the others.
+        binding.play.setImageDrawable(AppCompatResources.getDrawable(this, drawableRes))
+        binding.play.contentDescription = getString(if (isPlaying) R.string.pause else R.string.play)
     }
 
     // Progress Updates (Coroutine-based)

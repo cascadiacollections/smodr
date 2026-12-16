@@ -2,10 +2,13 @@
     <string name="app_name">Smodr</string>
     <string name="metadata">%1$s • %2$s</string>
     <string name="replay_30_seconds">Replay 30 seconds</string>
-    <string name="play_and_pause_toggle_button">Toggle playback</string>
     <string name="forward_30_seconds">Seek 30 seconds forward</string>
     <string name="third_party_notices">Third-party notices</string>
     <string name="privacy_policy">Privacy policy</string>
     <string name="feedback">Report an issue</string>
     <string name="elapsed_time_fallback">--:--</string>
+    <string name="play">Play</string>
+    <string name="pause">Pause</string>
+    <string name="playback_channel_name">Playback</string>
+    <string name="playback_position">Playback position</string>
 </resources>

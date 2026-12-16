@@ -1,5 +1,6 @@
 package com.kevintcoughlin.smodr.services
 
+import kotlin.math.abs
 import kotlin.math.min
 
 /**
@@ -23,6 +24,23 @@ interface PlayerEngine<S> {
 }
 
 /**
+ * Audio focus as [PlaybackController] uses it; the service backs it with `AudioManager`.
+ * Focus changes come back through [PlaybackController.onAudioFocusLost] and
+ * [PlaybackController.onAudioFocusGained].
+ */
+interface AudioFocus {
+    /** @return whether playback may start now (a call or another app may refuse it). */
+    fun request(): Boolean
+    fun abandon()
+
+    /** For tests and callers that don't share audio with anything. */
+    object AlwaysGranted : AudioFocus {
+        override fun request() = true
+        override fun abandon() = Unit
+    }
+}
+
+/**
  * Drives a [PlayerEngine] through MediaPlayer's state machine and only makes calls
  * that are valid in the current state.
  *
@@ -32,9 +50,14 @@ interface PlayerEngine<S> {
  * Pixel 10: 50 `onError` callbacks in under a second before the probe gave up). Here an
  * error resets the player, and the next play retries the same source from the last
  * known position.
+ *
+ * Playback only starts while it holds audio focus. A transient loss (a call, a navigation
+ * prompt; ducking too, as spoken audio pauses rather than ducks) pauses and resumes on gain;
+ * a permanent loss pauses for good. A pause or stop by the listener gives focus back.
  */
 class PlaybackController<S : Any>(
     private val engine: PlayerEngine<S>,
+    private val focus: AudioFocus = AudioFocus.AlwaysGranted,
     private val log: (message: String, throwable: Throwable?) -> Unit = { _, _ -> },
 ) {
     /** The player's state, as far as this controller has moved it. */
@@ -50,6 +73,18 @@ class PlaybackController<S : Any>(
     /** Whether to start once preparation finishes; a pause while preparing clears it. */
     private var playWhenReady = false
 
+    /** Where the stream last ended short of its duration; null when it hasn't. */
+    private var earlyEndAt: Int? = null
+
+    /** Whether audio focus is held now; false after any loss, even a transient one. */
+    private var holdsFocus = false
+
+    /** Whether a focus request is registered (granted and not yet abandoned). */
+    private var focusRequested = false
+
+    /** Whether a transient focus loss paused playback, so regaining focus resumes it. */
+    private var resumeOnFocusGain = false
+
     /** The last position read from the player, kept so a retry after an error resumes there. */
     private var lastKnownPosition = 0
 
@@ -63,12 +98,21 @@ class PlaybackController<S : Any>(
     val isPlaying: Boolean
         get() = state == State.STARTED
 
+    /** Paused by a transient focus loss (a call, say) and resumes when focus comes back. */
+    val isWaitingForFocus: Boolean
+        get() = resumeOnFocusGain
+
+    /** Whether an episode is loaded, loading or can be retried, so there is something to resume. */
+    val hasEpisode: Boolean
+        get() = source != null && state != State.RELEASED
+
     /** The length in milliseconds; -1 while unknown (streams, some VBR files), 0 with nothing loaded. */
     val duration: Int
         get() = if (hasMedia) engine.duration else 0
 
+    /** The position in milliseconds; while a retry is pending, where it will resume. */
     val currentPosition: Int
-        get() = if (hasMedia) engine.currentPosition.also { lastKnownPosition = it } else 0
+        get() = if (hasMedia) engine.currentPosition.also { lastKnownPosition = it } else resumeAt
 
     /** Loads [newSource] and plays it once prepared. */
     fun play(newSource: S) {
@@ -77,6 +121,7 @@ class PlaybackController<S : Any>(
         source = newSource
         lastKnownPosition = 0
         resumeAt = 0
+        earlyEndAt = null
         engine.reset()
         state = State.IDLE
         if (wasPlaying) listener?.onStopPlayback()
@@ -99,7 +144,14 @@ class PlaybackController<S : Any>(
         }
     }
 
+    /** A pause by the listener (or headphones unplugged): playback stays paused and focus goes back. */
     fun pause() {
+        resumeOnFocusGain = false
+        pausePlayback()
+        abandonFocus()
+    }
+
+    private fun pausePlayback() {
         when (state) {
             State.STARTED -> {
                 engine.pause()
@@ -116,6 +168,8 @@ class PlaybackController<S : Any>(
     }
 
     fun stop() {
+        resumeOnFocusGain = false
+        abandonFocus()
         when (state) {
             State.PREPARED, State.STARTED, State.PAUSED, State.COMPLETED -> {
                 engine.stop()
@@ -159,6 +213,33 @@ class PlaybackController<S : Any>(
         listener = null
     }
 
+    // Audio focus callbacks
+
+    /**
+     * Another app or a call took audio focus. A [transient] loss pauses and resumes once
+     * focus comes back; a permanent one pauses for good.
+     */
+    fun onAudioFocusLost(transient: Boolean) {
+        if (state == State.RELEASED) return
+        holdsFocus = false
+        val active = state == State.STARTED || state == State.PREPARING && playWhenReady
+        if (transient) {
+            resumeOnFocusGain = resumeOnFocusGain || active
+            pausePlayback()
+        } else {
+            pause()
+        }
+    }
+
+    fun onAudioFocusGained() {
+        if (state == State.RELEASED) return
+        holdsFocus = focusRequested
+        if (resumeOnFocusGain) {
+            resumeOnFocusGain = false
+            resume()
+        }
+    }
+
     // MediaPlayer callbacks
 
     fun onPrepared() {
@@ -174,8 +255,36 @@ class PlaybackController<S : Any>(
 
     fun onCompletion() {
         if (state != State.STARTED) return
+        val length = engine.duration
+        val position = engine.currentPosition
+        if (length > 0 && position < length - END_TOLERANCE_MS) {
+            // MediaPlayer reports a download cut off by a lost connection as completion: the
+            // episode was marked finished and play started it over. Keep the position instead,
+            // unless it ends at the same spot again (a VBR file whose duration was overestimated).
+            val previous = earlyEndAt
+            earlyEndAt = position
+            if (previous == null || abs(position - previous) > END_TOLERANCE_MS) {
+                log("Playback ended early at $position of $length ms; keeping the position", null)
+                endEarly(position)
+                return
+            }
+        }
+        earlyEndAt = null
         state = State.COMPLETED
+        abandonFocus()
         listener?.onCompletion()
+    }
+
+    /** Resets after a stream ended early, so the next play retries it from [position]. */
+    private fun endEarly(position: Int) {
+        resumeAt = position
+        lastKnownPosition = position
+        engine.reset()
+        state = State.IDLE
+        playWhenReady = false
+        resumeOnFocusGain = false
+        abandonFocus()
+        listener?.onStopPlayback()
     }
 
     /** Always handles the error, so MediaPlayer doesn't also call onCompletion. */
@@ -188,6 +297,8 @@ class PlaybackController<S : Any>(
         engine.reset()
         state = State.IDLE
         playWhenReady = false
+        resumeOnFocusGain = false
+        abandonFocus()
         if (wasActive) listener?.onStopPlayback()
         return true
     }
@@ -206,14 +317,41 @@ class PlaybackController<S : Any>(
         }
     }
 
+    private fun abandonFocus() {
+        holdsFocus = false
+        // A request stays registered through a transient loss, so it is given back then too.
+        if (focusRequested) {
+            focusRequested = false
+            focus.abandon()
+        }
+    }
+
     private fun moveTo(milliseconds: Int) {
         engine.seekTo(milliseconds)
         lastKnownPosition = milliseconds
     }
 
     private fun start() {
+        if (!holdsFocus) {
+            if (!focus.request()) {
+                // A call is in progress, say. Stay paused rather than play over it.
+                log("Audio focus refused; not starting", null)
+                val wasWaiting = state == State.PREPARING || playWhenReady
+                playWhenReady = false
+                if (wasWaiting) listener?.onStopPlayback()
+                return
+            }
+            holdsFocus = true
+            focusRequested = true
+        }
+        resumeOnFocusGain = false
         engine.start()
         state = State.STARTED
         listener?.onStartPlayback()
+    }
+
+    private companion object {
+        /** How far before the reported duration an end still counts as the real end. */
+        const val END_TOLERANCE_MS = 5_000
     }
 }
