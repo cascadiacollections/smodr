@@ -16,10 +16,11 @@
 		android:layout_alignParentBottom="true"
 		android:visibility="gone"
 		android:orientation="vertical"
-		android:background="@color/design_default_color_background">
+		android:background="?android:attr/colorBackground">
 
 		<SeekBar
 			android:id="@+id/seekbar"
+			android:contentDescription="@string/playback_position"
 			android:layout_width="match_parent"
 			android:layout_height="wrap_content"
 			android:layout_margin="8dp"/>
@@ -64,7 +65,7 @@
 				android:layout_height="wrap_content"
 				android:padding="16dp"
 				android:src="@drawable/ic_round_play_arrow_24"
-				android:contentDescription="@string/play_and_pause_toggle_button" />
+				android:contentDescription="@string/play" />
 
 			<ImageView
 				android:id="@+id/forward"
