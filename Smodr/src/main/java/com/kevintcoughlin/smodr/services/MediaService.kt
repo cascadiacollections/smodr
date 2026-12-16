@@ -27,6 +27,7 @@ import android.os.PowerManager
 import androidx.core.net.toUri
 import com.kevintcoughlin.smodr.AppLogger
 import com.kevintcoughlin.smodr.R
+import com.kevintcoughlin.smodr.SmodrApplication
 
 /**
  * Interface defining media service operations.
@@ -54,6 +55,10 @@ interface IMediaService {
  * notification and an active [MediaSession], so playback survives leaving the app and the
  * system's media controls work. It holds audio focus while playing and pauses when
  * headphones are unplugged.
+ *
+ * The episode's title shows in the notification and the session. Its position is saved under
+ * the episode's key (on pause, stop, every [SAVE_INTERVAL_MS] while playing, and when the
+ * service ends) and a later play of the same episode starts there.
  */
 class MediaService : Service(), IMediaService {
 
@@ -112,6 +117,25 @@ class MediaService : Service(), IMediaService {
     private var isForeground = false
     private var noisyReceiverRegistered = false
 
+    private val positions: PlaybackPositions by lazy { (application as SmodrApplication).container.playbackPositions }
+
+    /** The loaded episode's key for saved positions; null for a bare URL. */
+    private var episodeKey: String? = null
+    private var episodeUrl: Uri? = null
+
+    /** The loaded episode's title, for the notification, the session and the player bar. */
+    var episodeTitle: String? = null
+        private set
+    private var podcastTitle: String? = null
+
+    /** Saves the position every so often while playing, so a killed process loses little. */
+    private val saveTicker = object : Runnable {
+        override fun run() {
+            savePosition()
+            mainHandler.postDelayed(this, SAVE_INTERVAL_MS)
+        }
+    }
+
     /** Headphones unplugged or a Bluetooth headset disconnected: don't carry on out of the speaker. */
     private val noisyReceiver = object : BroadcastReceiver() {
         override fun onReceive(context: Context, intent: Intent) {
@@ -123,18 +147,24 @@ class MediaService : Service(), IMediaService {
     private val serviceListener = object : IPlaybackListener {
         override fun onStartPlayback() {
             setNoisyReceiverRegistered(true)
+            mainHandler.removeCallbacks(saveTicker)
+            mainHandler.postDelayed(saveTicker, SAVE_INTERVAL_MS)
             publishState()
             playbackListener?.onStartPlayback()
         }
 
         override fun onStopPlayback() {
             setNoisyReceiverRegistered(false)
+            mainHandler.removeCallbacks(saveTicker)
+            savePosition()
             publishState()
             playbackListener?.onStopPlayback()
         }
 
         override fun onCompletion() {
             setNoisyReceiverRegistered(false)
+            mainHandler.removeCallbacks(saveTicker)
+            episodeKey?.let { positions.clear(it) }
             publishState()
             playbackListener?.onCompletion()
         }
@@ -176,18 +206,25 @@ class MediaService : Service(), IMediaService {
     override fun onBind(intent: Intent): IBinder = binder
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
-        val url = intent?.getStringExtra(INTENT_EPISODE_URL)?.toUri()
-        handleAction(intent?.action, url)
+        if (intent?.action == ACTION_PLAY) {
+            startPlayback(
+                url = intent.getStringExtra(INTENT_EPISODE_URL)?.toUri(),
+                key = intent.getStringExtra(INTENT_EPISODE_KEY),
+                title = intent.getStringExtra(INTENT_EPISODE_TITLE),
+                podcast = intent.getStringExtra(INTENT_PODCAST_TITLE),
+            )
+        } else {
+            handleAction(intent?.action)
+        }
         // Not sticky or redelivered: after the process dies, the system used to restart the
         // service and replay every command it had ever received, so an episode started over
         // from the beginning in the background with nothing on screen.
         return START_NOT_STICKY
     }
 
-    private fun handleAction(action: String?, url: Uri?) {
+    private fun handleAction(action: String?) {
         when (action) {
             ACTION_PAUSE -> pausePlayback()
-            ACTION_PLAY -> startPlayback(url)
             ACTION_RESUME -> resumePlayback()
             ACTION_STOP -> stopPlayback()
             ACTION_FORWARD -> forward()
@@ -196,6 +233,8 @@ class MediaService : Service(), IMediaService {
     }
 
     override fun onDestroy() {
+        mainHandler.removeCallbacks(saveTicker)
+        savePosition()
         if (controllerDelegate.isInitialized()) {
             // The service is going away: nothing left to publish or tell.
             controller.listener = null
@@ -220,22 +259,38 @@ class MediaService : Service(), IMediaService {
 
     override fun seekTo(milliseconds: Int) {
         controller.seekTo(milliseconds)
+        savePosition()
         publishState()
     }
 
-    override fun resumePlayback() = controller.resume()
+    override fun resumePlayback() {
+        val key = episodeKey
+        val url = episodeUrl
+        if (key != null && url != null && controller.state == PlaybackController.State.STOPPED) {
+            // A stopped player would start over: load it again from where it was left.
+            controller.play(url, startAt = positions.resumePosition(key))
+        } else {
+            controller.resume()
+        }
+    }
 
     override fun pausePlayback() = controller.pause()
 
-    override fun stopPlayback() = controller.stop()
+    override fun stopPlayback() {
+        // Before stopping: a stopped player can't report where it was.
+        savePosition()
+        controller.stop()
+    }
 
     override fun forward() {
         controller.forward()
+        savePosition()
         publishState()
     }
 
     override fun rewind() {
         controller.rewind()
+        savePosition()
         publishState()
     }
 
@@ -244,13 +299,34 @@ class MediaService : Service(), IMediaService {
     }
 
     /**
-     * Starts playback of media from the given URL.
+     * Plays an episode from the given URL, from its saved position when it has one.
+     * Choosing the episode that is already loaded resumes it instead of loading it again.
      *
      * @param url The URI of the media to play
+     * @param key The episode's key for saved positions; null to keep none
+     * @param title The episode's title for the notification and the session
+     * @param podcast The podcast's title, shown with it
      */
-    fun startPlayback(url: Uri?) {
+    fun startPlayback(url: Uri?, key: String? = null, title: String? = null, podcast: String? = null) {
         url ?: return
-        controller.play(url)
+        if (key != null && key == episodeKey && hasEpisode) {
+            if (!isPlaying) resumePlayback()
+            return
+        }
+        // The episode being replaced keeps its place.
+        savePosition()
+        episodeKey = key
+        episodeUrl = url
+        episodeTitle = title
+        podcastTitle = podcast
+        controller.play(url, startAt = key?.let { positions.resumePosition(it) } ?: 0)
+    }
+
+    private fun savePosition() {
+        val key = episodeKey ?: return
+        if (!controllerDelegate.isInitialized()) return
+        val position = controller.savablePosition ?: return
+        positions.save(key, position, controller.duration)
     }
 
     private fun onAudioFocusChange(change: Int) {
@@ -293,7 +369,9 @@ class MediaService : Service(), IMediaService {
         )
         session.setMetadata(
             MediaMetadata.Builder()
-                .putString(MediaMetadata.METADATA_KEY_TITLE, getString(R.string.app_name))
+                .putString(MediaMetadata.METADATA_KEY_TITLE, displayTitle)
+                .putString(MediaMetadata.METADATA_KEY_ARTIST, displaySubtitle)
+                .putString(MediaMetadata.METADATA_KEY_MEDIA_ID, episodeKey)
                 .putLong(MediaMetadata.METADATA_KEY_DURATION, controller.duration.coerceAtLeast(0).toLong())
                 .build(),
         )
@@ -355,7 +433,8 @@ class MediaService : Service(), IMediaService {
         }
         return Notification.Builder(this, CHANNEL_ID)
             .setSmallIcon(R.drawable.ic_round_play_arrow_24)
-            .setContentTitle(getString(R.string.app_name))
+            .setContentTitle(displayTitle)
+            .setContentText(displaySubtitle)
             .setContentIntent(openApp)
             .setDeleteIntent(serviceIntent(ACTION_STOP))
             .setOngoing(playing)
@@ -372,6 +451,12 @@ class MediaService : Service(), IMediaService {
             .build()
     }
 
+    private val displayTitle: String
+        get() = episodeTitle?.takeIf { it.isNotBlank() } ?: getString(R.string.app_name)
+
+    private val displaySubtitle: String
+        get() = podcastTitle?.takeIf { it.isNotBlank() } ?: getString(R.string.app_name)
+
     private fun action(icon: Int, title: Int, action: String) =
         Notification.Action.Builder(Icon.createWithResource(this, icon), getString(title), serviceIntent(action)).build()
 
@@ -386,6 +471,10 @@ class MediaService : Service(), IMediaService {
     companion object {
         const val SEEK_INTERVAL = 30_000 // 30 seconds in milliseconds
         const val INTENT_EPISODE_URL = "intent_episode_url"
+        const val INTENT_EPISODE_KEY = "intent_episode_key"
+        const val INTENT_EPISODE_TITLE = "intent_episode_title"
+        const val INTENT_PODCAST_TITLE = "intent_podcast_title"
+        const val SAVE_INTERVAL_MS = 10_000L
         const val ACTION_PLAY = "com.kevintcoughlin.smodr.app.PLAY"
         const val ACTION_PAUSE = "com.kevintcoughlin.smodr.app.PAUSE"
         const val ACTION_RESUME = "com.kevintcoughlin.smodr.app.RESUME"

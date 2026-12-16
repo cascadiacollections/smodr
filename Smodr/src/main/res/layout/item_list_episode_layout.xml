@@ -9,7 +9,11 @@
 	android:paddingTop="16dp"
 	android:paddingRight="16dp"
 	android:paddingBottom="16dp"
-	android:background="?android:attr/colorBackground">
+	android:minHeight="48dp"
+	android:clickable="true"
+	android:focusable="true"
+	android:background="?android:attr/colorBackground"
+	android:foreground="?attr/selectableItemBackground">
 
 	<TextView
 		android:id="@+id/title"

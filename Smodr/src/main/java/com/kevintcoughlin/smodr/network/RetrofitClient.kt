@@ -46,7 +46,8 @@ object RetrofitClient {
         chain.proceed(newRequest)
     }
 
-    private val okHttpClient: OkHttpClient by lazy {
+    /** The shared client; derive others with [OkHttpClient.newBuilder] so they share its pool. */
+    internal val okHttpClient: OkHttpClient by lazy {
         OkHttpClient.Builder()
             .addInterceptor(acceptHeaderInterceptor)
             .addInterceptor(loggingInterceptor)

@@ -57,6 +57,13 @@ android {
         buildConfig = true
     }
     buildTypes {
+        debug {
+            // Performance Monitoring rewrites OkHttp calls to time them, and its timer calls
+            // android.os.SystemClock, which JVM unit tests can't run. Debug builds don't report.
+            FirebasePerformance {
+                instrumentationEnabled false
+            }
+        }
         release {
             minifyEnabled true
             shrinkResources = true
@@ -130,6 +137,8 @@ dependencies {
     // Add coroutines & lifecycle for modern async & lifecycle handling
     implementation 'org.jetbrains.kotlinx:kotlinx-coroutines-android:1.11.0'
     implementation 'androidx.lifecycle:lifecycle-runtime-ktx:2.11.1'
+    implementation 'androidx.lifecycle:lifecycle-viewmodel-ktx:2.11.1'
+    implementation 'androidx.swiperefreshlayout:swiperefreshlayout:1.2.0'
     implementation 'androidx.activity:activity-ktx:1.13.0'
     // BEGIN Modern Networking (incremental migration)
     api 'com.squareup.okhttp3:okhttp:5.5.1'
@@ -139,6 +148,8 @@ dependencies {
     implementation 'com.google.code.gson:gson:2.15.0'
     testImplementation 'com.squareup.okhttp3:mockwebserver:5.5.1'
     testImplementation 'org.jetbrains.kotlinx:kotlinx-coroutines-test:1.11.0'
+    // The pull parser Android ships (android.util.Xml), for parser tests on the JVM.
+    testImplementation 'net.sf.kxml:kxml2:2.3.0'
     // TODO(Network Migration): Replace usages of com.squareup.retrofit.* with retrofit2.* and
     // com.squareup.okhttp.OkHttpClient with okhttp3.OkHttpClient. Remove legacy deps after migration.
     // END Modern Networking

@@ -1,6 +1,5 @@
 <resources>
     <string name="app_name">Smodr</string>
-    <string name="metadata">%1$s • %2$s</string>
     <string name="replay_30_seconds">Replay 30 seconds</string>
     <string name="forward_30_seconds">Seek 30 seconds forward</string>
     <string name="third_party_notices">Third-party notices</string>
@@ -11,4 +10,24 @@
     <string name="pause">Pause</string>
     <string name="playback_channel_name">Playback</string>
     <string name="playback_position">Playback position</string>
+    <string name="retry">Retry</string>
+    <string name="episodes_loading">Loading episodes</string>
+    <string name="episodes_empty">No episodes yet.</string>
+    <string name="untitled_episode">Untitled episode</string>
+    <string name="problem_offline">No connection. Check your network and try again.</string>
+    <string name="problem_server">The podcast feed couldn\'t be loaded right now.</string>
+    <string name="problem_too_large">The podcast feed is too large to load.</string>
+    <string name="problem_not_a_feed">The podcast feed couldn\'t be read.</string>
+    <string name="notice_refresh_failed">Couldn\'t refresh. %1$s</string>
+    <string name="resume_at">Resume at %1$s</string>
+    <string name="action_play_episode">Play</string>
+    <string name="action_resume_episode">Resume</string>
+    <plurals name="duration_hours">
+        <item quantity="one">%d hour</item>
+        <item quantity="other">%d hours</item>
+    </plurals>
+    <plurals name="duration_minutes">
+        <item quantity="one">%d minute</item>
+        <item quantity="other">%d minutes</item>
+    </plurals>
 </resources>

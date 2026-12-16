@@ -35,3 +35,9 @@ class SmodrNetworkException(
     endpoint: String,
     cause: IOException,
 ) : SmodrDataException("Network request failed for $endpoint", cause)
+
+/** The response from [endpoint] was larger than the [limit] in bytes this app reads. */
+class SmodrTooLargeException(
+    endpoint: String,
+    val limit: Long,
+) : SmodrDataException("Response from $endpoint is larger than $limit bytes")

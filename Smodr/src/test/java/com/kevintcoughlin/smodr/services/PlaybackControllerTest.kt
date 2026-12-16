@@ -754,4 +754,81 @@ class PlaybackControllerTest {
             assertEquals("seed=$seed run=$run ops=$trace", emptyList<String>(), player.violations)
         }
     }
+
+    // Saved positions
+
+    @Test
+    fun `play from a saved position seeks there once prepared, before starting`() {
+        var startedAt = -1
+        player.beforeStart = { startedAt = player.position }
+        controller.play("https://example.com/a.mp3", startAt = 300_000)
+        // While loading, the position (and what would be saved) is where it will start.
+        assertEquals(300_000, controller.currentPosition)
+        assertEquals(300_000, controller.savablePosition)
+        player.finishPreparing()
+        player.drain()
+        assertEquals(300_000, startedAt)
+        assertEquals(State.STARTED, controller.state)
+        assertNoViolations()
+    }
+
+    @Test
+    fun `a new episode starts at its own position, not the last one's`() {
+        controller.play("https://example.com/a.mp3", startAt = 90_000)
+        player.finishPreparing()
+        player.drain()
+        controller.play("https://example.com/b.mp3")
+        assertEquals(0, controller.currentPosition)
+        assertEquals(null, controller.savablePosition)
+        player.finishPreparing()
+        player.drain()
+        assertEquals(0, player.position)
+        assertNoViolations()
+    }
+
+    @Test
+    fun `savablePosition follows the player and is null when there is nothing to save`() {
+        assertEquals(null, controller.savablePosition)
+        playToStarted()
+        player.play(42_000)
+        assertEquals(42_000, controller.savablePosition)
+        controller.pause()
+        assertEquals(42_000, controller.savablePosition)
+
+        // After an error the player can't be asked: the last known position is kept for the retry.
+        controller.resume()
+        player.play(1_000)
+        controller.currentPosition
+        player.fail()
+        player.drain()
+        assertEquals(State.IDLE, controller.state)
+        assertEquals(43_000, controller.savablePosition)
+
+        controller.resume()
+        assertEquals(State.PREPARING, controller.state)
+        assertEquals(43_000, controller.savablePosition)
+        player.finishPreparing()
+        player.drain()
+
+        // Stopped or completed: nothing to save (the service saves before stopping).
+        controller.stop()
+        assertEquals(null, controller.savablePosition)
+        controller.resume()
+        player.finishPreparing()
+        player.drain()
+        player.reachEnd()
+        player.drain()
+        assertEquals(State.COMPLETED, controller.state)
+        assertEquals(null, controller.savablePosition)
+        controller.release()
+        assertEquals(null, controller.savablePosition)
+        assertNoViolations()
+    }
+
+    @Test
+    fun `a negative start is the beginning`() {
+        controller.play("https://example.com/a.mp3", startAt = -5)
+        assertEquals(0, controller.currentPosition)
+        assertEquals(null, controller.savablePosition)
+    }
 }
