@@ -1,79 +1,93 @@
-<RelativeLayout xmlns:android="http://schemas.android.com/apk/res/android"
-	android:layout_width="fill_parent"
-	android:layout_height="fill_parent"
-	android:orientation="vertical">
+<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    android:id="@+id/root"
+    android:layout_width="match_parent"
+    android:layout_height="match_parent"
+    android:orientation="vertical">
 
-	<RelativeLayout
-		android:id="@+id/coordinator_layout"
-		android:layout_width="match_parent"
-		android:layout_height="match_parent" />
+    <androidx.fragment.app.FragmentContainerView
+        android:id="@+id/episodes"
+        android:name="com.kevintcoughlin.smodr.views.fragments.EpisodesFragment"
+        android:layout_width="match_parent"
+        android:layout_height="0dp"
+        android:layout_weight="1" />
 
-	<LinearLayout
-		android:id="@+id/player"
-		android:layout_width="match_parent"
-		android:layout_height="wrap_content"
-		android:elevation="8dp"
-		android:layout_alignParentBottom="true"
-		android:visibility="gone"
-		android:orientation="vertical"
-		android:background="?android:attr/colorBackground">
+    <LinearLayout
+        android:id="@+id/player"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:elevation="8dp"
+        android:visibility="gone"
+        android:orientation="vertical"
+        android:background="?android:attr/colorBackground">
 
-		<SeekBar
-			android:id="@+id/seekbar"
-			android:contentDescription="@string/playback_position"
-			android:layout_width="match_parent"
-			android:layout_height="wrap_content"
-			android:layout_margin="8dp"/>
+        <TextView
+            android:id="@+id/episode_title"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:paddingStart="16dp"
+            android:paddingTop="12dp"
+            android:paddingEnd="16dp"
+            android:ellipsize="end"
+            android:maxLines="1"
+            android:textColor="?android:attr/textColorPrimary"
+            android:textSize="14sp" />
 
-		<RelativeLayout
-			android:id="@+id/times"
-			android:layout_width="match_parent"
-			android:layout_height="wrap_content"
-			android:paddingStart="16dp"
-			android:paddingEnd="16dp">
+        <SeekBar
+            android:id="@+id/seekbar"
+            android:contentDescription="@string/playback_position"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_margin="8dp"/>
 
-			<TextView
-				android:id="@+id/current_time"
-				android:layout_width="wrap_content"
-				android:layout_height="wrap_content"
-				android:layout_alignParentStart="true"/>
+        <RelativeLayout
+            android:id="@+id/times"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:paddingStart="16dp"
+            android:paddingEnd="16dp">
 
-			<TextView
-				android:id="@+id/remaining_time"
-				android:layout_width="wrap_content"
-				android:layout_height="wrap_content"
-				android:layout_alignParentEnd="true"/>
-		</RelativeLayout>
+            <TextView
+                android:id="@+id/current_time"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:layout_alignParentStart="true"/>
 
-		<LinearLayout
-			android:layout_width="match_parent"
-			android:layout_height="wrap_content"
-			android:orientation="horizontal"
-			android:gravity="center">
+            <TextView
+                android:id="@+id/remaining_time"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:layout_alignParentEnd="true"/>
+        </RelativeLayout>
 
-			<ImageView
-				android:id="@+id/replay"
-				android:layout_width="wrap_content"
-				android:layout_height="wrap_content"
-				android:padding="16dp"
-				android:src="@drawable/ic_baseline_replay_30_24"
-				android:contentDescription="@string/replay_30_seconds" />
+        <LinearLayout
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:orientation="horizontal"
+            android:gravity="center">
 
-			<ImageView
-				android:id="@+id/play"
-				android:layout_width="wrap_content"
-				android:layout_height="wrap_content"
-				android:padding="16dp"
-				android:src="@drawable/ic_round_play_arrow_24"
-				android:contentDescription="@string/play" />
+            <ImageView
+                android:id="@+id/replay"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:padding="16dp"
+                android:src="@drawable/ic_baseline_replay_30_24"
+                android:contentDescription="@string/replay_30_seconds" />
 
-			<ImageView
-				android:id="@+id/forward"
-				android:layout_width="wrap_content"
-				android:layout_height="wrap_content"
-				android:padding="16dp"
-				android:src="@drawable/ic_round_forward_30_24"
-				android:contentDescription="@string/forward_30_seconds" />
-		</LinearLayout>
-	</LinearLayout>
-</RelativeLayout>
+            <ImageView
+                android:id="@+id/play"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:padding="16dp"
+                android:src="@drawable/ic_round_play_arrow_24"
+                android:contentDescription="@string/play" />
+
+            <ImageView
+                android:id="@+id/forward"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:padding="16dp"
+                android:src="@drawable/ic_round_forward_30_24"
+                android:contentDescription="@string/forward_30_seconds" />
+        </LinearLayout>
+    </LinearLayout>
+</LinearLayout>

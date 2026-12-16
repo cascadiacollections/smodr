@@ -8,6 +8,7 @@ import android.os.IBinder
 import android.view.Menu
 import android.view.MenuItem
 import android.widget.SeekBar
+import androidx.activity.viewModels
 import androidx.appcompat.app.AppCompatActivity
 import androidx.appcompat.content.res.AppCompatResources
 import androidx.core.net.toUri
@@ -21,10 +22,13 @@ import androidx.lifecycle.repeatOnLifecycle
 import com.google.android.gms.oss.licenses.v2.OssLicensesMenuActivity
 import com.google.firebase.analytics.FirebaseAnalytics
 import com.kevintcoughlin.smodr.R
+import com.kevintcoughlin.smodr.SmodrApplication
 import com.kevintcoughlin.smodr.databinding.ActivityMainLayoutBinding
 import com.kevintcoughlin.smodr.models.Item
 import com.kevintcoughlin.smodr.services.MediaService
 import com.kevintcoughlin.smodr.services.MediaService.IPlaybackListener
+import com.kevintcoughlin.smodr.viewmodels.EpisodesViewModel
+import com.kevintcoughlin.smodr.views.fragments.EpisodesFragment
 import com.kevintcoughlin.smodr.views.setElapsedTime
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
@@ -45,7 +49,7 @@ import kotlinx.coroutines.launch
  * - Lifecycle-aware coroutines for periodic updates
  * - Kotlin property delegation for lazy initialization
  */
-class MainActivity : AppCompatActivity(), SeekBar.OnSeekBarChangeListener {
+class MainActivity : AppCompatActivity(), SeekBar.OnSeekBarChangeListener, EpisodesFragment.Host {
 
     // View Binding
     private lateinit var binding: ActivityMainLayoutBinding
@@ -60,6 +64,11 @@ class MainActivity : AppCompatActivity(), SeekBar.OnSeekBarChangeListener {
 
     // Analytics
     private val analytics: FirebaseAnalytics by lazy { FirebaseAnalytics.getInstance(this) }
+
+    /** Shared with [EpisodesFragment]; told when a pause saved a position. */
+    private val episodesViewModel: EpisodesViewModel by viewModels {
+        EpisodesViewModel.factory((application as SmodrApplication).container)
+    }
 
     // Service Connection
     private val serviceConnection = object : ServiceConnection {
@@ -89,6 +98,7 @@ class MainActivity : AppCompatActivity(), SeekBar.OnSeekBarChangeListener {
         override fun onStopPlayback() {
             updatePlaybackState(PlaybackState.Paused)
             logAnalyticsEvent(AnalyticsEvent.PlaybackEvent.Stop(currentItem))
+            episodesViewModel.refreshPositions()
         }
 
         override fun onCompletion() {
@@ -96,6 +106,7 @@ class MainActivity : AppCompatActivity(), SeekBar.OnSeekBarChangeListener {
             currentItem = currentItem?.copy(completed = true)
             logAnalyticsEvent(AnalyticsEvent.PlaybackEvent.Complete(currentItem))
             currentItem = null
+            episodesViewModel.refreshPositions()
         }
     }
 
@@ -123,11 +134,13 @@ class MainActivity : AppCompatActivity(), SeekBar.OnSeekBarChangeListener {
     // UI Setup
 
     private fun setupUI() {
-        // Edge-to-edge is enforced from targetSdk 35: keep the controls clear of the
-        // navigation bar and display cutouts.
-        ViewCompat.setOnApplyWindowInsetsListener(binding.player) { view, insets ->
+        // Edge-to-edge is enforced from targetSdk 35: keep the list and the controls clear of
+        // the system bars and display cutouts. The content starts at the top of the window,
+        // under the action bar, which hid the newest episode (seen on a Pixel 10); the top
+        // inset AppCompat passes down already includes the action bar.
+        ViewCompat.setOnApplyWindowInsetsListener(binding.root) { view, insets ->
             val bars = insets.getInsets(WindowInsetsCompat.Type.systemBars() or WindowInsetsCompat.Type.displayCutout())
-            view.updatePadding(left = bars.left, right = bars.right, bottom = bars.bottom)
+            view.updatePadding(left = bars.left, top = bars.top, right = bars.right, bottom = bars.bottom)
             insets
         }
         binding.apply {
@@ -136,6 +149,22 @@ class MainActivity : AppCompatActivity(), SeekBar.OnSeekBarChangeListener {
             forward.setOnClickListener { handleForwardClick() }
             seekbar.setOnSeekBarChangeListener(this@MainActivity)
         }
+    }
+
+    // Episode selection
+
+    override fun playEpisode(item: Item, podcastTitle: String) {
+        val uri = item.uri ?: return
+        currentItem = item
+        binding.episodeTitle.text = item.title
+        startService(
+            Intent(this, MediaService::class.java)
+                .setAction(MediaService.ACTION_PLAY)
+                .putExtra(MediaService.INTENT_EPISODE_URL, uri.toString())
+                .putExtra(MediaService.INTENT_EPISODE_KEY, item.guid)
+                .putExtra(MediaService.INTENT_EPISODE_TITLE, item.title)
+                .putExtra(MediaService.INTENT_PODCAST_TITLE, podcastTitle),
+        )
     }
 
     // Media Service Management
@@ -175,6 +204,7 @@ class MainActivity : AppCompatActivity(), SeekBar.OnSeekBarChangeListener {
      * way to pause.
      */
     private fun showServiceState(service: MediaService) {
+        binding.episodeTitle.text = service.episodeTitle
         when {
             service.isPlaying -> updatePlaybackState(PlaybackState.Playing)
             service.hasEpisode -> {
@@ -190,6 +220,7 @@ class MainActivity : AppCompatActivity(), SeekBar.OnSeekBarChangeListener {
         when (state) {
             is PlaybackState.Playing -> {
                 updatePlayButton(isPlaying = true)
+                mediaService?.episodeTitle?.let { binding.episodeTitle.text = it }
                 mediaService?.duration?.let { duration ->
                     binding.seekbar.max = duration
                 }

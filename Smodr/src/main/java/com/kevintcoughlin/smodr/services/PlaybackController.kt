@@ -114,13 +114,25 @@ class PlaybackController<S : Any>(
     val currentPosition: Int
         get() = if (hasMedia) engine.currentPosition.also { lastKnownPosition = it } else resumeAt
 
-    /** Loads [newSource] and plays it once prepared. */
-    fun play(newSource: S) {
+    /**
+     * The position worth saving for the episode, in milliseconds: where it is, or where a
+     * pending load will start. Null when there is nothing to save: nothing loaded, stopped
+     * (a stopped player can't be asked), completed, or a fresh load from the beginning.
+     */
+    val savablePosition: Int?
+        get() = when (state) {
+            State.PREPARED, State.STARTED, State.PAUSED -> currentPosition
+            State.PREPARING, State.IDLE -> resumeAt.takeIf { source != null && it > 0 }
+            State.STOPPED, State.COMPLETED, State.RELEASED -> null
+        }
+
+    /** Loads [newSource] and plays it once prepared, from [startAt] milliseconds. */
+    fun play(newSource: S, startAt: Int = 0) {
         if (state == State.RELEASED) return
         val wasPlaying = isPlaying
         source = newSource
-        lastKnownPosition = 0
-        resumeAt = 0
+        lastKnownPosition = startAt.coerceAtLeast(0)
+        resumeAt = startAt.coerceAtLeast(0)
         earlyEndAt = null
         engine.reset()
         state = State.IDLE

@@ -1,31 +1,47 @@
 package com.kevintcoughlin.smodr.viewholders
 
+import android.content.res.Resources
 import android.view.LayoutInflater
+import android.view.View
 import android.view.ViewGroup
 import androidx.core.text.HtmlCompat
+import androidx.core.view.AccessibilityDelegateCompat
+import androidx.core.view.ViewCompat
+import androidx.core.view.accessibility.AccessibilityNodeInfoCompat
+import androidx.core.view.accessibility.AccessibilityNodeInfoCompat.AccessibilityActionCompat
+import androidx.recyclerview.widget.DiffUtil
 import com.cascadiacollections.jamoka.adapter.BinderRecyclerAdapter
 import com.kevintcoughlin.smodr.R
 import com.kevintcoughlin.smodr.databinding.ItemListEpisodeLayoutBinding
-import com.kevintcoughlin.smodr.models.Item
+import com.kevintcoughlin.smodr.feed.parseDurationSeconds
+import com.kevintcoughlin.smodr.viewmodels.EpisodeRow
+import com.kevintcoughlin.smodr.views.formatElapsedTime
+import java.time.LocalDate
 import java.time.OffsetDateTime
 import java.time.ZoneId
 import java.time.ZoneOffset
 import java.time.format.DateTimeFormatter
 import java.time.format.DateTimeFormatterBuilder
+import java.time.format.FormatStyle
 import java.util.Locale
+import kotlin.time.Duration.Companion.milliseconds
+import kotlin.time.Duration.Companion.seconds
 
 /**
- * Binds an Episode (Item) to an EpisodeViewHolder for display in a RecyclerView.
+ * Binds an episode row to an EpisodeViewHolder for display in a RecyclerView.
  *
- * This binder uses ViewBinding and Material Design guidelines. It formats episode metadata
- * and summary using HTML compatibility and localized date formatting. The adapter is intended
- * for use with BinderRecyclerAdapter and supports DiffUtil for efficient list updates.
+ * Each row shows the title, the date (with the year when it isn't this year), the length and,
+ * for an episode left part way, where it resumes. TalkBack reads one sentence per row, with
+ * the date and length spelled out, and announces the click as "Play" or "Resume".
  *
+ * @param onClick Called with the row the listener tapped.
  * @see BinderRecyclerAdapter
  * @see EpisodeViewHolder
- * @see Item
+ * @see EpisodeRow
  */
-class EpisodeView : BinderRecyclerAdapter.ViewHolderBinder<Item, EpisodeViewHolder> {
+class EpisodeView(
+    private val onClick: (EpisodeRow) -> Unit = {},
+) : BinderRecyclerAdapter.ViewHolderBinder<EpisodeRow, EpisodeViewHolder> {
 
     /**
      * Binds the episode data to the view holder's views.
@@ -34,8 +50,10 @@ class EpisodeView : BinderRecyclerAdapter.ViewHolderBinder<Item, EpisodeViewHold
      * @param viewHolder The view holder containing the views.
      * @param position The position in the adapter.
      */
-    override fun bind(model: Item, viewHolder: EpisodeViewHolder, position: Int) =
+    override fun bind(model: EpisodeRow, viewHolder: EpisodeViewHolder, position: Int) {
+        viewHolder.row = model
         viewHolder.binding.render(model)
+    }
 
     /**
      * Creates a new EpisodeViewHolder using ViewBinding.
@@ -46,20 +64,71 @@ class EpisodeView : BinderRecyclerAdapter.ViewHolderBinder<Item, EpisodeViewHold
      */
     override fun createViewHolder(parent: ViewGroup, viewType: Int): EpisodeViewHolder {
         val binding = ItemListEpisodeLayoutBinding.inflate(LayoutInflater.from(parent.context), parent, false)
-        return EpisodeViewHolder(binding)
+        val holder = EpisodeViewHolder(binding)
+        binding.root.setOnClickListener { holder.row?.let(onClick) }
+        return holder
     }
 
-    private fun ItemListEpisodeLayoutBinding.render(model: Item) {
-        title.text = model.title
-        description.text = HtmlCompat.fromHtml(model.summary.orEmpty(), HtmlCompat.FROM_HTML_MODE_LEGACY)
-        metadata.text = root.resources.getString(
-            R.string.metadata,
-            formatDate(model.pubDate),
-            model.duration.orEmpty(),
+    private fun ItemListEpisodeLayoutBinding.render(model: EpisodeRow) {
+        val resources = root.resources
+        val item = model.item
+        val zone = ZoneId.systemDefault()
+        val locale = resources.configuration.locales[0] ?: Locale.getDefault()
+        val episodeTitle = item.title?.takeIf { it.isNotBlank() } ?: resources.getString(R.string.untitled_episode)
+        val seconds = parseDurationSeconds(item.duration)
+        val resume = model.resumeAtMs.takeIf { it > 0 }?.milliseconds?.formatElapsedTime(locale)
+        title.text = episodeTitle
+        // Plain text: one line of it shows, and an <img> in a description would show as a box.
+        description.text = HtmlCompat.fromHtml(item.summary.orEmpty(), HtmlCompat.FROM_HTML_MODE_LEGACY)
+            .toString().replace(WHITESPACE, " ").trim()
+        metadata.text = listOfNotNull(
+            formatDate(item.pubDate, zone, locale, LocalDate.now(zone)).ifEmpty { null },
+            seconds?.seconds?.formatElapsedTime(locale),
+            resume?.let { resources.getString(R.string.resume_at, it) },
+        ).joinToString(SEPARATOR)
+        root.contentDescription = listOfNotNull(
+            episodeTitle,
+            formatSpokenDate(item.pubDate, zone, locale).ifEmpty { null },
+            seconds?.let { spokenDuration(resources, it) },
+            resume?.let { resources.getString(R.string.resume_at, it) },
+        ).joinToString(". ")
+        val action = if (resume != null) R.string.action_resume_episode else R.string.action_play_episode
+        ViewCompat.setAccessibilityDelegate(
+            root,
+            object : AccessibilityDelegateCompat() {
+                override fun onInitializeAccessibilityNodeInfo(host: View, info: AccessibilityNodeInfoCompat) {
+                    super.onInitializeAccessibilityNodeInfo(host, info)
+                    info.addAction(
+                        AccessibilityActionCompat(
+                            AccessibilityNodeInfoCompat.ACTION_CLICK,
+                            resources.getString(action),
+                        ),
+                    )
+                }
+            },
         )
     }
 
+    /** Rows are the same episode when their keys match, so a refresh moves rows instead of redrawing them. */
+    object Diff : DiffUtil.ItemCallback<EpisodeRow>() {
+        override fun areItemsTheSame(oldItem: EpisodeRow, newItem: EpisodeRow) = oldItem.item.guid == newItem.item.guid
+        override fun areContentsTheSame(oldItem: EpisodeRow, newItem: EpisodeRow) = oldItem == newItem
+    }
+
     companion object {
+        private const val SEPARATOR = " • "
+        private val WHITESPACE = Regex("\\s+")
+
+        /** "6 hours 18 minutes", for TalkBack, which reads "6:18:37" as a time of day. */
+        private fun spokenDuration(resources: Resources, totalSeconds: Long): String {
+            val hours = (totalSeconds / 3600).toInt()
+            val minutes = ((totalSeconds % 3600) / 60).toInt().let { if (hours == 0 && it == 0) 1 else it }
+            return listOfNotNull(
+                hours.takeIf { it > 0 }?.let { resources.getQuantityString(R.plurals.duration_hours, it, it) },
+                minutes.takeIf { it > 0 }?.let { resources.getQuantityString(R.plurals.duration_minutes, it, it) },
+            ).joinToString(" ")
+        }
+
         // The weekday is optional and ignored. Month and weekday names may be spelled out; a
         // trailing "(PDT)"-style comment (RFC 2822 CFWS) is allowed; offsets may carry a colon.
         private val RFC_822 = Regex(
@@ -105,7 +174,8 @@ class EpisodeView : BinderRecyclerAdapter.ViewHolderBinder<Item, EpisodeViewHold
         fun parsePubDate(dateTimeString: String?): OffsetDateTime? {
             val text = dateTimeString?.trim().orEmpty()
             if (text.isEmpty()) return null
-            for (format in ISO_FORMATS) {
+            // java.time reads a signed year ("+12026-12-16T…"); a feed date starts with a digit.
+            if (text[0].isDigit()) for (format in ISO_FORMATS) {
                 runCatching { OffsetDateTime.parse(text, format) }.getOrNull()?.let { return it }
             }
             val match = RFC_822.matchEntire(text) ?: return null
@@ -142,10 +212,26 @@ class EpisodeView : BinderRecyclerAdapter.ViewHolderBinder<Item, EpisodeViewHold
             dateTimeString: String?,
             zone: ZoneId = ZoneId.systemDefault(),
             locale: Locale = Locale.getDefault(),
+            today: LocalDate? = null,
         ): String {
             val date = parsePubDate(dateTimeString) ?: return ""
             return runCatching {
-                date.atZoneSameInstant(zone).format(DateTimeFormatter.ofPattern("dd MMM", locale))
+                val local = date.atZoneSameInstant(zone)
+                // A ten-year back catalogue needs the year on everything but this year's episodes.
+                val pattern = if (today != null && local.year != today.year) "dd MMM yyyy" else "dd MMM"
+                local.format(DateTimeFormatter.ofPattern(pattern, locale))
+            }.getOrDefault("")
+        }
+
+        /** The date in full ("14 December 2026"), for TalkBack; empty when it isn't a date. */
+        fun formatSpokenDate(
+            dateTimeString: String?,
+            zone: ZoneId = ZoneId.systemDefault(),
+            locale: Locale = Locale.getDefault(),
+        ): String {
+            val date = parsePubDate(dateTimeString) ?: return ""
+            return runCatching {
+                date.atZoneSameInstant(zone).format(DateTimeFormatter.ofLocalizedDate(FormatStyle.LONG).withLocale(locale))
             }.getOrDefault("")
         }
     }
