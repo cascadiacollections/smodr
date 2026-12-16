@@ -1,6 +1,7 @@
 package com.kevintcoughlin.smodr.services
 
 import android.app.Service
+import android.content.Context
 import android.content.Intent
 import android.media.MediaPlayer
 import android.net.Uri
@@ -8,7 +9,6 @@ import android.os.Binder
 import android.os.IBinder
 import androidx.core.net.toUri
 import com.kevintcoughlin.smodr.AppLogger
-import kotlin.math.min
 
 /**
  * Interface defining media service operations.
@@ -29,10 +29,10 @@ interface IMediaService {
 
 /**
  * Service for managing media playback with MediaPlayer.
- * Implements playback controls, seeking, and listener notifications.
+ * Implements playback controls, seeking, and listener notifications; [PlaybackController]
+ * keeps every MediaPlayer call valid for the player's state.
  */
-class MediaService : Service(), MediaPlayer.OnErrorListener, MediaPlayer.OnPreparedListener,
-    MediaPlayer.OnCompletionListener, IMediaService {
+class MediaService : Service(), IMediaService {
 
     /**
      * Interface for playback lifecycle callbacks.
@@ -43,32 +43,47 @@ class MediaService : Service(), MediaPlayer.OnErrorListener, MediaPlayer.OnPrepa
         fun onCompletion()
     }
 
-    private val mediaPlayer: MediaPlayer by lazy {
-        MediaPlayer().apply {
-            setOnCompletionListener(this@MediaService)
-            setOnErrorListener(this@MediaService)
-            setOnPreparedListener(this@MediaService)
+    // Created on first use, so a bind and unbind without playback never builds a MediaPlayer.
+    private val controllerDelegate = lazy {
+        val player = MediaPlayer()
+        PlaybackController(MediaPlayerEngine(this, player)) { message, throwable ->
+            AppLogger.error(TAG, message, throwable)
+        }.also { controller ->
+            controller.listener = playbackListener
+            player.setOnPreparedListener { controller.onPrepared() }
+            player.setOnCompletionListener { controller.onCompletion() }
+            player.setOnErrorListener { _, what, extra -> controller.onError(what, extra) }
         }
     }
-    private val binder = MediaServiceBinder()
+    private val controller by controllerDelegate
     private var playbackListener: IPlaybackListener? = null
+    private val binder = MediaServiceBinder(this)
 
-    inner class MediaServiceBinder : Binder() {
-        val service: MediaService
-            get() = this@MediaService
+    /**
+     * Not an inner class: the system keeps the binder alive after the service is destroyed
+     * (until the remote side lets go), and an inner binder kept the whole service with it.
+     * LeakCanary reported that on every app exit.
+     */
+    class MediaServiceBinder(service: MediaService) : Binder() {
+        var service: MediaService? = service
+            private set
+
+        internal fun clear() {
+            service = null
+        }
     }
 
     override val currentTime: Int
-        get() = mediaPlayer.currentPosition
+        get() = if (controllerDelegate.isInitialized()) controller.currentPosition else 0
 
     override val remainingTime: Int
         get() = (duration - currentTime).coerceAtLeast(0)
 
     override fun onBind(intent: Intent): IBinder = binder
 
-    override fun onStartCommand(intent: Intent, flags: Int, startId: Int): Int {
-        val url = intent.getStringExtra(INTENT_EPISODE_URL)?.toUri()
-        handleAction(intent.action, url)
+    override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
+        val url = intent?.getStringExtra(INTENT_EPISODE_URL)?.toUri()
+        handleAction(intent?.action, url)
         return START_REDELIVER_INTENT
     }
 
@@ -84,71 +99,35 @@ class MediaService : Service(), MediaPlayer.OnErrorListener, MediaPlayer.OnPrepa
     }
 
     override fun onDestroy() {
-        stopPlayback()
-        mediaPlayer.release()
+        if (controllerDelegate.isInitialized()) controller.release()
         playbackListener = null
+        binder.clear()
         super.onDestroy()
     }
 
     // IMediaService Implementation
 
     override val isPlaying: Boolean
-        get() = mediaPlayer.isPlaying
+        get() = controllerDelegate.isInitialized() && controller.isPlaying
 
     override val duration: Int
-        get() = mediaPlayer.duration
+        get() = if (controllerDelegate.isInitialized()) controller.duration else 0
 
-    override fun seekTo(milliseconds: Int) {
-        mediaPlayer.seekTo(milliseconds)
-    }
+    override fun seekTo(milliseconds: Int) = controller.seekTo(milliseconds)
 
-    override fun resumePlayback() {
-        mediaPlayer.start()
-        notifyListener { onStartPlayback() }
-    }
+    override fun resumePlayback() = controller.resume()
 
-    override fun pausePlayback() {
-        mediaPlayer.pause()
-        notifyListener { onStopPlayback() }
-    }
+    override fun pausePlayback() = controller.pause()
 
-    override fun stopPlayback() {
-        mediaPlayer.stop()
-        notifyListener { onStopPlayback() }
-    }
+    override fun stopPlayback() = controller.stop()
 
-    override fun forward() {
-        mediaPlayer.run {
-            // duration is -1 while unknown (streams, some VBR files): seeking to it
-            // restarted the episode.
-            val target = currentPosition + SEEK_INTERVAL
-            val newPosition = if (duration > 0) min(target, duration) else target
-            seekTo(newPosition)
-        }
-    }
+    override fun forward() = controller.forward()
 
-    override fun rewind() {
-        mediaPlayer.run {
-            val newPosition = (currentPosition - SEEK_INTERVAL).coerceAtLeast(0)
-            seekTo(newPosition)
-        }
-    }
+    override fun rewind() = controller.rewind()
 
     override fun setPlaybackListener(listener: IPlaybackListener?) {
         playbackListener = listener
-    }
-
-    override fun onCompletion(mp: MediaPlayer) {
-        notifyListener { onCompletion() }
-    }
-
-    override fun onError(mp: MediaPlayer, what: Int, extra: Int): Boolean {
-        stopPlayback()
-        return true
-    }
-
-    override fun onPrepared(mp: MediaPlayer) {
-        resumePlayback()
+        if (controllerDelegate.isInitialized()) controller.listener = listener
     }
 
     /**
@@ -158,18 +137,7 @@ class MediaService : Service(), MediaPlayer.OnErrorListener, MediaPlayer.OnPrepa
      */
     fun startPlayback(url: Uri?) {
         url ?: return
-        try {
-            if (mediaPlayer.isPlaying) stopPlayback()
-            mediaPlayer.reset()
-            mediaPlayer.setDataSource(this, url)
-            mediaPlayer.prepareAsync()
-        } catch (e: Exception) {
-            AppLogger.error(TAG, "Error starting playback: ${e.message}", e)
-        }
-    }
-
-    private inline fun notifyListener(action: IPlaybackListener.() -> Unit) {
-        playbackListener?.action()
+        controller.play(url)
     }
 
     companion object {
@@ -183,4 +151,21 @@ class MediaService : Service(), MediaPlayer.OnErrorListener, MediaPlayer.OnPrepa
         const val ACTION_REWIND = "com.kevintcoughlin.smodr.app.REWIND"
         private const val TAG = "MediaService"
     }
+}
+
+/** [PlayerEngine] over a real [MediaPlayer]. */
+private class MediaPlayerEngine(
+    private val context: Context,
+    private val player: MediaPlayer,
+) : PlayerEngine<Uri> {
+    override fun setDataSource(source: Uri) = player.setDataSource(context, source)
+    override fun prepareAsync() = player.prepareAsync()
+    override fun start() = player.start()
+    override fun pause() = player.pause()
+    override fun stop() = player.stop()
+    override fun reset() = player.reset()
+    override fun release() = player.release()
+    override fun seekTo(milliseconds: Int) = player.seekTo(milliseconds)
+    override val currentPosition: Int get() = player.currentPosition
+    override val duration: Int get() = player.duration
 }

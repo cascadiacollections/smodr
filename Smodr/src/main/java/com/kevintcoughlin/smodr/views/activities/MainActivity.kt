@@ -62,15 +62,15 @@ class MainActivity : AppCompatActivity(), SeekBar.OnSeekBarChangeListener {
     private val serviceConnection = object : ServiceConnection {
         override fun onServiceConnected(className: ComponentName, service: IBinder) {
             val binder = service as MediaService.MediaServiceBinder
-            mediaService = binder.service.also { mediaService ->
+            mediaService = binder.service?.also { mediaService ->
                 mediaService.setPlaybackListener(playbackListener)
-                isServiceBound = true
             }
         }
 
+        // The binding stays registered (and must still be unbound) after the service's
+        // process dies; only the reference is gone until it reconnects.
         override fun onServiceDisconnected(componentName: ComponentName) {
             mediaService = null
-            isServiceBound = false
         }
     }
 
@@ -129,13 +129,17 @@ class MainActivity : AppCompatActivity(), SeekBar.OnSeekBarChangeListener {
     // Media Service Management
 
     private fun bindMediaService() {
+        // Bound from the call, not the connection callback: an activity stopped before the
+        // service connects must still unbind, or the connection leaks.
         Intent(this, MediaService::class.java).also { intent ->
-            bindService(intent, serviceConnection, BIND_AUTO_CREATE)
+            isServiceBound = bindService(intent, serviceConnection, BIND_AUTO_CREATE)
         }
     }
 
     private fun unbindMediaService() {
         if (isServiceBound) {
+            // A started service outlives this activity; don't leave it calling into dead views.
+            mediaService?.setPlaybackListener(null)
             unbindService(serviceConnection)
             isServiceBound = false
             mediaService = null

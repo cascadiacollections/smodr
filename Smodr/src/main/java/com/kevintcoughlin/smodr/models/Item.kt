@@ -50,13 +50,7 @@ data class Item(
      * HTTP links are automatically upgraded to HTTPS.
      */
     override val uri: Uri?
-        get() = origEnclosureLink?.trim()?.run {
-            when {
-                startsWith("https://", ignoreCase = true) -> "https://${substring(8)}".toUri()
-                startsWith("http://", ignoreCase = true) -> "https://${substring(7)}".toUri()
-                else -> null
-            }
-        }
+        get() = secureEnclosureUrl(origEnclosureLink)?.toUri()
 
     /**
      * Converts this Item into a Bundle for event logging or serialization.
@@ -73,4 +67,26 @@ data class Item(
         putString("origEnclosureLink", origEnclosureLink)
         putBoolean("completed", completed)
     }
+}
+
+/**
+ * Returns [link] as an `https://` URL, or null when it cannot be played safely.
+ *
+ * - The scheme is matched in any case, and surrounding whitespace (a CDATA newline) is dropped.
+ * - `http://` and scheme-relative `//host/...` links are upgraded to HTTPS.
+ * - Anything else is rejected: relative paths (there is no base URL to resolve them against),
+ *   other schemes such as `file:` or `javascript:`, and URLs without a host, such as `http://`.
+ */
+fun secureEnclosureUrl(link: String?): String? {
+    val text = link?.trim().orEmpty()
+    val rest = when {
+        text.startsWith("https://", ignoreCase = true) -> text.substring(8)
+        text.startsWith("http://", ignoreCase = true) -> text.substring(7)
+        text.startsWith("//") -> text.substring(2)
+        else -> return null
+    }
+    val authority = rest.takeWhile { it != '/' && it != '?' && it != '#' }
+    val host = authority.substringAfterLast('@').substringBefore(':')
+    if (host.isBlank() || host.any { it.isWhitespace() }) return null
+    return "https://$rest"
 }
