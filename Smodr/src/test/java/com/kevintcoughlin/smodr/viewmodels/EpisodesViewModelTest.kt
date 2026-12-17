@@ -203,4 +203,43 @@ class EpisodesViewModelTest {
         viewModel.refreshPositions()
         assertEquals(listOf(42_000, 0), viewModel.state.value.episodes.map { it.resumeAtMs })
     }
+
+    @Test
+    fun `the offline error retries by itself when the connection comes back`() = runTest(dispatcher) {
+        val viewModel = viewModel()
+        fail(SmodrNetworkException("feed", IOException("offline")))
+        assertEquals(Screen.ERROR, viewModel.state.value.screen)
+
+        // ConnectivityRegain calls this on the edge to a validated network; no tap on Retry.
+        viewModel.retryIfFailed()
+        advanceUntilIdle()
+        assertEquals(2, fetches)
+        assertEquals(Screen.LOADING, viewModel.state.value.screen)
+        // A second regain while it loads doesn't fetch again.
+        viewModel.retryIfFailed()
+        advanceUntilIdle()
+        assertEquals(2, fetches)
+        answer(feed("a"))
+        assertEquals(Screen.LIST, viewModel.state.value.screen)
+        assertNull(viewModel.state.value.problem)
+    }
+
+    @Test
+    fun `a failed refresh under the saved list retries on regain, a good one does not`() = runTest(dispatcher) {
+        val first = viewModel()
+        answer(feed("a"))
+        // Online, nothing failed: coming back to the app costs no request.
+        first.retryIfFailed()
+        advanceUntilIdle()
+        assertEquals(1, fetches)
+
+        val second = viewModel()
+        fail(SmodrNetworkException("feed", IOException("offline")))
+        assertEquals(FeedProblem.OFFLINE, second.state.value.problem)
+        second.retryIfFailed()
+        answer(feed("new", "a"))
+        assertEquals(listOf("new", "a"), second.guids)
+        assertNull(second.state.value.problem)
+        assertEquals(3, fetches)
+    }
 }

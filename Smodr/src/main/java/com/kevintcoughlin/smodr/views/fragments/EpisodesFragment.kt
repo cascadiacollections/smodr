@@ -17,6 +17,7 @@ import com.kevintcoughlin.smodr.R
 import com.kevintcoughlin.smodr.SmodrApplication
 import com.kevintcoughlin.smodr.databinding.FragmentEpisodesBinding
 import com.kevintcoughlin.smodr.models.Item
+import com.kevintcoughlin.smodr.network.ConnectivityRegain
 import com.kevintcoughlin.smodr.viewholders.EpisodeView
 import com.kevintcoughlin.smodr.viewholders.EpisodeViewHolder
 import com.kevintcoughlin.smodr.viewmodels.EpisodeRow
@@ -66,6 +67,9 @@ class EpisodesFragment : BinderRecyclerFragment<EpisodeRow, EpisodeViewHolder>(R
         super.onViewCreated(view, savedInstanceState)
         val views = FragmentEpisodesBinding.bind(view).also { binding = it }
         views.retry.setOnClickListener { viewModel.refresh() }
+        // A failed load tries again by itself once the connection is back (and on coming back
+        // to the app online), instead of waiting for Retry.
+        viewLifecycleOwner.lifecycle.addObserver(ConnectivityRegain(requireContext()) { viewModel.retryIfFailed() })
         viewLifecycleOwner.lifecycleScope.launch {
             viewLifecycleOwner.repeatOnLifecycle(Lifecycle.State.STARTED) {
                 viewModel.state.collect(::render)

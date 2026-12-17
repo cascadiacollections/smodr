@@ -3,6 +3,7 @@ package com.kevintcoughlin.smodr.models
 import android.net.Uri
 import android.os.Bundle
 import androidx.core.net.toUri
+import com.kevintcoughlin.smodr.UrlRedaction
 
 /**
  * Sealed interface representing any media that can be played.
@@ -53,19 +54,27 @@ data class Item(
         get() = secureEnclosureUrl(origEnclosureLink)?.toUri()
 
     /**
-     * Converts this Item into a Bundle for event logging or serialization.
-     *
-     * @return Bundle containing all item properties
+     * The analytics parameters for this episode. Addresses are redacted (an enclosure URL can
+     * carry a listener's `?token=`, and a guid is often the audio URL), and the show notes are
+     * left out: they hold links too, and analytics keeps only their first 100 characters.
      */
+    fun eventParams(): Map<String, Any> = buildMap {
+        put("guid", UrlRedaction.redactUrl(guid))
+        title?.let { put("title", it) }
+        pubDate?.let { put("pubDate", it) }
+        duration?.let { put("duration", it) }
+        origEnclosureLink?.let { put("origEnclosureLink", UrlRedaction.redactUrl(it.trim())) }
+        put("completed", completed)
+    }
+
+    /** [eventParams] as a Bundle, for Firebase Analytics. */
     fun toEventBundle(): Bundle = toBundle {
-        putString("guid", guid)
-        putString("title", title)
-        putString("pubDate", pubDate)
-        putString("description", description)
-        putString("duration", duration)
-        putString("summary", summary)
-        putString("origEnclosureLink", origEnclosureLink)
-        putBoolean("completed", completed)
+        eventParams().forEach { (key, value) ->
+            when (value) {
+                is Boolean -> putBoolean(key, value)
+                else -> putString(key, value.toString())
+            }
+        }
     }
 }
 

@@ -3,7 +3,9 @@ package com.kevintcoughlin.smodr
 import android.util.Log
 
 /**
- * Shared logging facade that mirrors to logcat and crash reporting.
+ * Shared logging facade that mirrors to logcat and crash reporting. Web addresses in a
+ * message are redacted first ([UrlRedaction]): a listener's key in an audio URL must not
+ * reach logcat or Crashlytics.
  */
 object AppLogger {
     data class Event(
@@ -11,7 +13,8 @@ object AppLogger {
         val attributes: Map<String, String> = emptyMap(),
     )
 
-    fun info(tag: String, message: String) {
+    fun info(tag: String, rawMessage: String) {
+        val message = UrlRedaction.redactUrlsIn(rawMessage)
         Log.i(tag, message)
         CrashReporter.log("I/$tag: $message")
     }
@@ -22,7 +25,8 @@ object AppLogger {
         CrashReporter.log("I/$tag: $payload")
     }
 
-    fun warn(tag: String, message: String) {
+    fun warn(tag: String, rawMessage: String) {
+        val message = UrlRedaction.redactUrlsIn(rawMessage)
         Log.w(tag, message)
         CrashReporter.log("W/$tag: $message")
     }
@@ -33,7 +37,8 @@ object AppLogger {
         CrashReporter.log("W/$tag: $payload")
     }
 
-    fun error(tag: String, message: String, throwable: Throwable? = null) {
+    fun error(tag: String, rawMessage: String, throwable: Throwable? = null) {
+        val message = UrlRedaction.redactUrlsIn(rawMessage)
         Log.e(tag, message, throwable)
         CrashReporter.log("E/$tag: $message")
         if (throwable != null) {
@@ -50,9 +55,12 @@ object AppLogger {
         }
     }
 
-    private fun format(event: Event, message: String): String {
-        if (event.attributes.isEmpty()) return "${event.name}: $message"
-        val attrs = event.attributes.entries.joinToString(",") { "${it.key}=${it.value}" }
-        return "${event.name}: $message | $attrs"
+    internal fun format(event: Event, message: String): String {
+        val text = if (event.attributes.isEmpty()) {
+            "${event.name}: $message"
+        } else {
+            "${event.name}: $message | " + event.attributes.entries.joinToString(",") { "${it.key}=${it.value}" }
+        }
+        return UrlRedaction.redactUrlsIn(text)
     }
 }

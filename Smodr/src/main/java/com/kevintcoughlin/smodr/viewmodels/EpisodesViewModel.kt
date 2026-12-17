@@ -92,6 +92,15 @@ class EpisodesViewModel(
         refreshJob = viewModelScope.launch { load() }
     }
 
+    /**
+     * Fetches again if the last load failed: the connection came back, or the screen did.
+     * Does nothing after a success or while a load is running, so it costs no request then.
+     */
+    fun retryIfFailed() {
+        if (_state.value.problem == null) return
+        refresh()
+    }
+
     /** Re-reads saved positions, after playback paused or the screen came back. */
     fun refreshPositions() {
         val current = feed ?: return
