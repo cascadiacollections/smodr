@@ -1,6 +1,7 @@
 package com.kevintcoughlin.smodr.feed
 
 import com.kevintcoughlin.smodr.models.Item
+import com.kevintcoughlin.smodr.models.secureArtworkUrl
 import com.kevintcoughlin.smodr.models.secureEnclosureUrl
 import org.xmlpull.v1.XmlPullParser
 import org.xmlpull.v1.XmlPullParserException
@@ -17,6 +18,8 @@ data class ParsedFeed(
     val skipped: Int = 0,
     /** Whether the feed had more than [FeedParser.MAX_ITEMS] items and the rest were not read. */
     val truncated: Boolean = false,
+    /** The podcast's `itunes:image`, when it is an https URL with a host (see [secureArtworkUrl]). */
+    val artworkUrl: String? = null,
 )
 
 /** The document is not an RSS feed this app can read, or it breaks one of the parser's limits. */
@@ -133,6 +136,7 @@ object FeedParser {
 
         fun read(): ParsedFeed {
             var channelTitle = ""
+            var artwork: String? = null
             val items = ArrayList<RawItem>()
             var item: RawItem? = null
             var itemDepth = 0
@@ -164,6 +168,9 @@ object FeedParser {
                             }
                             current == null && depth == 3 && name == "title" && channelTitle.isEmpty() &&
                                 (ns.isEmpty() || ns == RSS1) -> channelTitle = readText(MAX_TITLE_CHARS)
+                            current == null && depth == 3 && name == "image" && artwork == null &&
+                                ns.equals(ITUNES, ignoreCase = true) ->
+                                artwork = secureArtworkUrl(attribute("href").take(MAX_URL_CHARS))
                             current != null && depth == itemDepth + 1 -> readField(current, ns, name)
                         }
                     }
@@ -174,7 +181,7 @@ object FeedParser {
                 }
             }
             if (!sawRoot) throw FeedParseException("Not an RSS feed: no root element")
-            return toFeed(channelTitle, items, truncated)
+            return toFeed(channelTitle, items, truncated).copy(artworkUrl = artwork)
         }
 
         private fun readField(item: RawItem, ns: String, name: String) {

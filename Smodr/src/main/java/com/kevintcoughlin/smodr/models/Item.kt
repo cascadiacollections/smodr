@@ -99,3 +99,14 @@ fun secureEnclosureUrl(link: String?): String? {
     if (host.isBlank() || host.any { it.isWhitespace() }) return null
     return "https://$rest"
 }
+
+/**
+ * Returns [link] when it can be shown as artwork: an `https://` URL with a host, as written.
+ * Unlike [secureEnclosureUrl] nothing is upgraded: an image is fetched by the app itself,
+ * never over plain HTTP, and any other scheme (`file:`, `data:`, `javascript:`) is refused.
+ */
+fun secureArtworkUrl(link: String?): String? {
+    val text = link?.trim().orEmpty()
+    if (!text.startsWith("https://", ignoreCase = true)) return null
+    return secureEnclosureUrl(text)
+}

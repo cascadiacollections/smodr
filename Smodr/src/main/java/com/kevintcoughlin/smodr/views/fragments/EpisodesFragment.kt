@@ -36,7 +36,7 @@ class EpisodesFragment : BinderRecyclerFragment<EpisodeRow, EpisodeViewHolder>(R
 
     /** The activity that plays an episode. */
     interface Host {
-        fun playEpisode(item: Item, podcastTitle: String)
+        fun playEpisode(item: Item, podcastTitle: String, artworkUrl: String?)
     }
 
     private val viewModel: EpisodesViewModel by activityViewModels {
@@ -45,7 +45,10 @@ class EpisodesFragment : BinderRecyclerFragment<EpisodeRow, EpisodeViewHolder>(R
 
     override val adapter: BinderRecyclerAdapter<EpisodeRow, EpisodeViewHolder> by lazy {
         BinderRecyclerAdapter(
-            binder = EpisodeView { row -> (activity as? Host)?.playEpisode(row.item, viewModel.state.value.podcastTitle) },
+            binder = EpisodeView { row ->
+                val state = viewModel.state.value
+                (activity as? Host)?.playEpisode(row.item, state.podcastTitle, state.artworkUrl)
+            },
             config = BinderRecyclerAdapterConfig.Builder<EpisodeRow, EpisodeViewHolder>()
                 .diffUtilItemCallback(EpisodeView.Diff)
                 .build(),

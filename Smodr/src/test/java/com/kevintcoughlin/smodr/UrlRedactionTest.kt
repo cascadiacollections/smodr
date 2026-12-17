@@ -3,9 +3,11 @@ package com.kevintcoughlin.smodr
 import com.kevintcoughlin.smodr.UrlRedaction.redactUrl
 import com.kevintcoughlin.smodr.UrlRedaction.redactUrlsIn
 import com.kevintcoughlin.smodr.models.Item
+import com.kevintcoughlin.smodr.services.opensDirectly
 import kotlin.random.Random
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class UrlRedactionTest {
@@ -102,5 +104,16 @@ class UrlRedactionTest {
             assertFalse("$url -> $redacted", redacted.contains(secret))
             assertFalse(redactUrlsIn("x $url y").contains(secret))
         }
+    }
+
+    @Test
+    fun `web audio skips the content resolver, which logs the whole URL`() {
+        // MediaPlayer.setDataSource(Context, Uri) logged "No content provider: http://…?token=…"
+        // on a Pixel 10 for every episode.
+        assertTrue(opensDirectly("https"))
+        assertTrue(opensDirectly("HTTP"))
+        assertFalse(opensDirectly("content"))
+        assertFalse(opensDirectly("file"))
+        assertFalse(opensDirectly(null))
     }
 }

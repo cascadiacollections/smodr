@@ -10,6 +10,7 @@ import android.content.Context
 import android.content.Intent
 import android.content.IntentFilter
 import android.content.pm.ServiceInfo
+import android.graphics.Bitmap
 import android.graphics.drawable.Icon
 import android.media.AudioAttributes
 import android.media.AudioFocusRequest
@@ -28,6 +29,14 @@ import androidx.core.net.toUri
 import com.kevintcoughlin.smodr.AppLogger
 import com.kevintcoughlin.smodr.R
 import com.kevintcoughlin.smodr.SmodrApplication
+import com.kevintcoughlin.smodr.network.RetrofitClient
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 
 /**
  * Interface defining media service operations.
@@ -128,6 +137,13 @@ class MediaService : Service(), IMediaService {
         private set
     private var podcastTitle: String? = null
 
+    /** The podcast's artwork for the notification and the session, once it has loaded. */
+    private var artworkUrl: String? = null
+    private var artwork: Bitmap? = null
+    private var artworkJob: Job? = null
+    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
+    private val artworkLoader by lazy { ArtworkLoader(RetrofitClient.okHttpClient) }
+
     /** Saves the position every so often while playing, so a killed process loses little. */
     private val saveTicker = object : Runnable {
         override fun run() {
@@ -212,6 +228,7 @@ class MediaService : Service(), IMediaService {
                 key = intent.getStringExtra(INTENT_EPISODE_KEY),
                 title = intent.getStringExtra(INTENT_EPISODE_TITLE),
                 podcast = intent.getStringExtra(INTENT_PODCAST_TITLE),
+                artworkUrl = intent.getStringExtra(INTENT_ARTWORK_URL),
             )
         } else {
             handleAction(intent?.action)
@@ -233,6 +250,7 @@ class MediaService : Service(), IMediaService {
     }
 
     override fun onDestroy() {
+        scope.cancel()
         mainHandler.removeCallbacks(saveTicker)
         savePosition()
         if (controllerDelegate.isInitialized()) {
@@ -306,8 +324,15 @@ class MediaService : Service(), IMediaService {
      * @param key The episode's key for saved positions; null to keep none
      * @param title The episode's title for the notification and the session
      * @param podcast The podcast's title, shown with it
+     * @param artworkUrl The podcast's artwork, shown with them once it has loaded
      */
-    fun startPlayback(url: Uri?, key: String? = null, title: String? = null, podcast: String? = null) {
+    fun startPlayback(
+        url: Uri?,
+        key: String? = null,
+        title: String? = null,
+        podcast: String? = null,
+        artworkUrl: String? = null,
+    ) {
         url ?: return
         if (key != null && key == episodeKey && hasEpisode) {
             if (!isPlaying) resumePlayback()
@@ -319,7 +344,23 @@ class MediaService : Service(), IMediaService {
         episodeUrl = url
         episodeTitle = title
         podcastTitle = podcast
+        loadArtwork(artworkUrl)
         controller.play(url, startAt = key?.let { positions.resumePosition(it) } ?: 0)
+    }
+
+    /** Loads [url] in the background (unless it is already loaded) and shows it when it arrives. */
+    private fun loadArtwork(url: String?) {
+        if (url == artworkUrl) return
+        artworkJob?.cancel()
+        artworkUrl = url
+        artwork = null
+        url ?: return
+        artworkJob = scope.launch {
+            val bitmap = withContext(Dispatchers.IO) { artworkLoader.load(url) }
+            if (bitmap == null || artworkUrl != url) return@launch
+            artwork = bitmap
+            if (hasEpisode) publishState()
+        }
     }
 
     private fun savePosition() {
@@ -373,6 +414,7 @@ class MediaService : Service(), IMediaService {
                 .putString(MediaMetadata.METADATA_KEY_ARTIST, displaySubtitle)
                 .putString(MediaMetadata.METADATA_KEY_MEDIA_ID, episodeKey)
                 .putLong(MediaMetadata.METADATA_KEY_DURATION, controller.duration.coerceAtLeast(0).toLong())
+                .apply { artwork?.let { putBitmap(MediaMetadata.METADATA_KEY_ART, it) } }
                 .build(),
         )
         session.isActive = state != PlaybackState.STATE_STOPPED
@@ -435,6 +477,7 @@ class MediaService : Service(), IMediaService {
             .setSmallIcon(R.drawable.ic_round_play_arrow_24)
             .setContentTitle(displayTitle)
             .setContentText(displaySubtitle)
+            .setLargeIcon(artwork)
             .setContentIntent(openApp)
             .setDeleteIntent(serviceIntent(ACTION_STOP))
             .setOngoing(playing)
@@ -474,6 +517,7 @@ class MediaService : Service(), IMediaService {
         const val INTENT_EPISODE_KEY = "intent_episode_key"
         const val INTENT_EPISODE_TITLE = "intent_episode_title"
         const val INTENT_PODCAST_TITLE = "intent_podcast_title"
+        const val INTENT_ARTWORK_URL = "intent_artwork_url"
         const val SAVE_INTERVAL_MS = 10_000L
         const val ACTION_PLAY = "com.kevintcoughlin.smodr.app.PLAY"
         const val ACTION_PAUSE = "com.kevintcoughlin.smodr.app.PAUSE"
@@ -504,7 +548,14 @@ private class MediaPlayerEngine(
     override fun setDataSource(source: Uri) {
         // Valid only in Idle, which is where setDataSource is called (after every reset).
         player.setAudioAttributes(MediaService.AUDIO_ATTRIBUTES)
-        player.setDataSource(context, source)
+        if (opensDirectly(source.scheme)) {
+            // The Context overload asks ContentResolver first, and MediaPlayer logs that failure
+            // with the whole URL ("No content provider: https://…?token=…"): a listener's key in
+            // logcat. The path overload goes straight to the HTTP data source.
+            player.setDataSource(source.toString())
+        } else {
+            player.setDataSource(context, source)
+        }
     }
     override fun prepareAsync() = player.prepareAsync()
     override fun start() = player.start()
@@ -516,3 +567,10 @@ private class MediaPlayerEngine(
     override val currentPosition: Int get() = player.currentPosition
     override val duration: Int get() = player.duration
 }
+
+/**
+ * Whether MediaPlayer should be given a URL of this [scheme] as a plain path rather than a
+ * Uri with a Context: web addresses, which no content provider serves.
+ */
+internal fun opensDirectly(scheme: String?): Boolean =
+    scheme.equals("https", ignoreCase = true) || scheme.equals("http", ignoreCase = true)
