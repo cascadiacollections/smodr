@@ -182,11 +182,14 @@ private class RecordingListener : MediaService.IPlaybackListener {
 
 /**
  * Audio focus as `AudioManager` hands it out: a granted request stays registered until it is
- * abandoned, and only a registered request hears about losses and gains.
+ * abandoned, and only a registered request hears about losses and gains. Like AudioManager,
+ * it keeps the listener of every request, granted or refused, until that is abandoned
+ * ([listenerHeld]).
  */
 private class FakeFocus : AudioFocus {
     var grant = true
     var registered = false
+    var listenerHeld = false
     var lost = false
     var requests = 0
     var abandons = 0
@@ -194,6 +197,7 @@ private class FakeFocus : AudioFocus {
 
     override fun request(): Boolean {
         requests++
+        listenerHeld = true
         if (!grant) return false
         registered = true
         lost = false
@@ -202,6 +206,7 @@ private class FakeFocus : AudioFocus {
 
     override fun abandon() {
         abandons++
+        listenerHeld = false
         registered = false
         lost = false
     }
@@ -541,6 +546,57 @@ class PlaybackControllerTest {
         assertTrue(focused.isPlaying)
         assertTrue(focus.registered)
         assertEquals(emptyList<String>(), focusedPlayer.violations)
+    }
+
+    @Test
+    fun `a refused focus request is given back so AudioManager lets go of the listener`() {
+        // Android 17 refuses focus to a background app; AudioManager still kept the listener,
+        // and with it the destroyed service (LeakCanary on a Pixel 10).
+        focus.grant = false
+        focusedToStarted()
+        assertFalse(focused.isPlaying)
+        assertFalse("no listener left registered", focus.listenerHeld)
+
+        focused.resume()
+        assertEquals(2, focus.requests)
+        assertFalse(focus.listenerHeld)
+
+        focus.grant = true
+        focused.resume()
+        assertTrue(focused.isPlaying)
+        assertTrue(focus.listenerHeld)
+        focused.release()
+        assertFalse(focus.listenerHeld)
+        assertEquals(emptyList<String>(), focusedPlayer.violations)
+    }
+
+    @Test
+    fun `starting covers loading to play, not a paused load, playback or a failure`() {
+        assertFalse(focused.isStarting)
+        focused.play("https://example.com/a.mp3")
+        assertTrue("loading to play", focused.isStarting)
+        focused.pause()
+        assertFalse("paused while loading", focused.isStarting)
+        focused.resume()
+        assertTrue(focused.isStarting)
+        focusedPlayer.finishPreparing()
+        focusedPlayer.drain()
+        assertTrue(focused.isPlaying)
+        assertFalse(focused.isStarting)
+
+        focused.stop()
+        focused.resume()
+        assertTrue("a stopped episode loads again before it plays", focused.isStarting)
+        assertTrue(focusedPlayer.failNow())
+        focusedPlayer.drain()
+        assertFalse("a failed load is not starting", focused.isStarting)
+        focused.resume()
+        assertTrue("a retry is", focused.isStarting)
+        focus.grant = false
+        focusedPlayer.finishPreparing()
+        focusedPlayer.drain()
+        assertFalse("refused focus ends the start", focused.isStarting)
+        assertFalse(focused.isPlaying)
     }
 
     @Test
