@@ -152,6 +152,19 @@ class MediaService : Service(), IMediaService {
         }
     }
 
+    /**
+     * Ends the paused spell in the foreground (see [PAUSED_FOREGROUND_MS]): the notification
+     * stays, but Android may now stop the service, and the session and notification go with it.
+     */
+    private val leaveForegroundWhilePaused = Runnable {
+        leaveForegroundPending = false
+        if (isForeground && !isPlaying && !controller.isStarting && !controller.isWaitingForFocus) {
+            stopForeground(STOP_FOREGROUND_DETACH)
+            isForeground = false
+        }
+    }
+    private var leaveForegroundPending = false
+
     /** Headphones unplugged or a Bluetooth headset disconnected: don't carry on out of the speaker. */
     private val noisyReceiver = object : BroadcastReceiver() {
         override fun onReceive(context: Context, intent: Intent) {
@@ -252,6 +265,7 @@ class MediaService : Service(), IMediaService {
     override fun onDestroy() {
         scope.cancel()
         mainHandler.removeCallbacks(saveTicker)
+        cancelLeaveForeground()
         savePosition()
         if (controllerDelegate.isInitialized()) {
             // The service is going away: nothing left to publish or tell.
@@ -290,6 +304,8 @@ class MediaService : Service(), IMediaService {
         } else {
             controller.resume()
         }
+        // A reload (after a stop or a dropped connection) loads first: foreground meanwhile.
+        if (controller.isStarting) publishState()
     }
 
     override fun pausePlayback() = controller.pause()
@@ -346,6 +362,9 @@ class MediaService : Service(), IMediaService {
         podcastTitle = podcast
         loadArtwork(artworkUrl)
         controller.play(url, startAt = key?.let { positions.resumePosition(it) } ?: 0)
+        // Into the foreground while it loads, so audio focus is still granted if the listener
+        // leaves the app or locks the phone before it has.
+        publishState()
     }
 
     /** Loads [url] in the background (unless it is already loaded) and shows it when it arrives. */
@@ -395,8 +414,10 @@ class MediaService : Service(), IMediaService {
     private fun publishState() {
         if (!controllerDelegate.isInitialized()) return
         val playing = controller.isPlaying
+        val starting = controller.isStarting
         val state = when {
             playing -> PlaybackState.STATE_PLAYING
+            starting -> PlaybackState.STATE_BUFFERING
             controller.hasEpisode && controller.state != PlaybackController.State.STOPPED -> PlaybackState.STATE_PAUSED
             else -> PlaybackState.STATE_STOPPED
         }
@@ -421,16 +442,26 @@ class MediaService : Service(), IMediaService {
         when {
             // Stays in the foreground through a call: resuming afterwards happens in the
             // background, where starting a foreground service again isn't allowed.
-            playing || controller.isWaitingForFocus -> startForegroundPlayback(playing)
+            // Loading to play: in the foreground before audio focus is asked for (Android 17
+            // refuses it to background apps), with a pause button to call it off.
+            playing || starting || controller.isWaitingForFocus -> {
+                cancelLeaveForeground()
+                startForegroundPlayback(playing || starting)
+            }
             state == PlaybackState.STATE_PAUSED -> {
-                // Paused: no longer foreground, but the notification stays so playback can resume from it.
-                if (isForeground) {
-                    stopForeground(STOP_FOREGROUND_DETACH)
-                    isForeground = false
-                }
+                // Paused: the notification stays so playback can resume from it, and so does the
+                // service, in the foreground for PAUSED_FOREGROUND_MS. Out of the foreground,
+                // Android stopped it about a minute after a pause in the background (70 s on a
+                // Pixel 10), taking the session and the notification along: the lock screen,
+                // headphones and the notification could no longer resume the episode.
                 getSystemService(NotificationManager::class.java).notify(NOTIFICATION_ID, buildNotification(false))
+                if (isForeground && !leaveForegroundPending) {
+                    leaveForegroundPending = true
+                    mainHandler.postDelayed(leaveForegroundWhilePaused, PAUSED_FOREGROUND_MS)
+                }
             }
             else -> {
+                cancelLeaveForeground()
                 stopForeground(STOP_FOREGROUND_REMOVE)
                 isForeground = false
                 getSystemService(NotificationManager::class.java).cancel(NOTIFICATION_ID)
@@ -438,6 +469,11 @@ class MediaService : Service(), IMediaService {
                 stopSelf()
             }
         }
+    }
+
+    private fun cancelLeaveForeground() {
+        leaveForegroundPending = false
+        mainHandler.removeCallbacks(leaveForegroundWhilePaused)
     }
 
     private fun startForegroundPlayback(playing: Boolean) {
@@ -519,6 +555,12 @@ class MediaService : Service(), IMediaService {
         const val INTENT_PODCAST_TITLE = "intent_podcast_title"
         const val INTENT_ARTWORK_URL = "intent_artwork_url"
         const val SAVE_INTERVAL_MS = 10_000L
+
+        /**
+         * How long a paused episode keeps the service in the foreground, so it can be resumed
+         * from the notification, the lock screen or headphones (Media3 keeps the same 10 minutes).
+         */
+        const val PAUSED_FOREGROUND_MS = 10 * 60_000L
         const val ACTION_PLAY = "com.kevintcoughlin.smodr.app.PLAY"
         const val ACTION_PAUSE = "com.kevintcoughlin.smodr.app.PAUSE"
         const val ACTION_RESUME = "com.kevintcoughlin.smodr.app.RESUME"

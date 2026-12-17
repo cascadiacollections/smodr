@@ -29,7 +29,11 @@ interface PlayerEngine<S> {
  * [PlaybackController.onAudioFocusGained].
  */
 interface AudioFocus {
-    /** @return whether playback may start now (a call or another app may refuse it). */
+    /**
+     * @return whether playback may start now (a call or another app may refuse it). A refused
+     * request must still be [abandon]ed: `AudioManager` registers the listener before it asks,
+     * and keeps it (and the service it calls back into) after a refusal.
+     */
     fun request(): Boolean
     fun abandon()
 
@@ -97,6 +101,14 @@ class PlaybackController<S : Any>(
 
     val isPlaying: Boolean
         get() = state == State.STARTED
+
+    /**
+     * Play was asked for and the source is still loading. The service is in the foreground
+     * meanwhile: Android 17 refuses audio focus to a background app, and focus is asked for
+     * once loading finishes, by when the listener may have left the app or locked the phone.
+     */
+    val isStarting: Boolean
+        get() = state == State.PREPARING && playWhenReady
 
     /** Paused by a transient focus loss (a call, say) and resumes when focus comes back. */
     val isWaitingForFocus: Boolean
@@ -346,7 +358,10 @@ class PlaybackController<S : Any>(
     private fun start() {
         if (!holdsFocus) {
             if (!focus.request()) {
-                // A call is in progress, say. Stay paused rather than play over it.
+                // A call is in progress, say. Stay paused rather than play over it. The refused
+                // request is given back too: AudioManager kept its listener, which held the
+                // whole service after it was destroyed (LeakCanary, Pixel 10).
+                focus.abandon()
                 log("Audio focus refused; not starting", null)
                 val wasWaiting = state == State.PREPARING || playWhenReady
                 playWhenReady = false
