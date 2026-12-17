@@ -200,6 +200,9 @@ class FeedParserTest {
         assertEquals(22_717L, parseDurationSeconds("22717"))
         assertEquals(93L, parseDurationSeconds(" 93.5 "))
         assertEquals(3_723L, parseDurationSeconds("62:03"))
+        // Loose forms podr's parseInt took as lengths (podr#233) stay unread here.
+        listOf("+16", "12abc", "1:2x", "1:75:00", "0x10", "16.", ".5", "1:00:60", "Episode 12")
+            .forEach { assertNull(it, parseDurationSeconds(it)) }
         assertEquals(3_723L, parseDurationSeconds("1:02:03"))
         assertEquals(3_723L, parseDurationSeconds("01:02:03.250"))
         listOf(null, "", "0", "00:00", "abc", "-5", "1:60", "1:61:00", "1:2:3:4", "99999999999", "4000000", "1e3", "١٢")

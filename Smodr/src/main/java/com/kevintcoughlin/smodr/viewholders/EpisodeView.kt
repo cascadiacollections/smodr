@@ -20,9 +20,11 @@ import java.time.LocalDate
 import java.time.OffsetDateTime
 import java.time.ZoneId
 import java.time.ZoneOffset
+import java.time.chrono.IsoChronology
 import java.time.format.DateTimeFormatter
 import java.time.format.DateTimeFormatterBuilder
 import java.time.format.FormatStyle
+import java.time.format.ResolverStyle
 import java.util.Locale
 import kotlin.time.Duration.Companion.milliseconds
 import kotlin.time.Duration.Companion.seconds
@@ -142,12 +144,16 @@ class EpisodeView(
         )
 
         // ISO 8601 as Atom uses it ("+00:00"), and with a "+0000" offset, which the first rejects.
+        // Strict like the first: a built formatter resolves SMART by default, which read
+        // "2026-02-30T10:00:00+0000" as Feb 28 and "T24:00:00" as the next day.
         private val ISO_FORMATS: List<DateTimeFormatter> = listOf(
             DateTimeFormatter.ISO_OFFSET_DATE_TIME,
             DateTimeFormatterBuilder()
                 .append(DateTimeFormatter.ISO_LOCAL_DATE_TIME)
                 .appendOffset("+HHMM", "Z")
-                .toFormatter(Locale.ROOT),
+                .toFormatter(Locale.ROOT)
+                .withChronology(IsoChronology.INSTANCE)
+                .withResolverStyle(ResolverStyle.STRICT),
         )
 
         // RFC 822 zone names; anything else (military letters, unknown) reads as UTC.

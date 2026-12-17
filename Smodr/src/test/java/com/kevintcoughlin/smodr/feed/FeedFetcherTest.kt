@@ -8,7 +8,6 @@ import com.kevintcoughlin.smodr.network.SmodrTooLargeException
 import java.util.concurrent.TimeUnit
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
-import kotlinx.coroutines.delay
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
 import okhttp3.OkHttpClient
@@ -19,6 +18,7 @@ import okio.Buffer
 import org.junit.After
 import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertTrue
 import org.junit.Assert.fail
 import org.junit.Before
@@ -115,8 +115,10 @@ class FeedFetcherTest {
     fun `cancelling the caller cancels the request`() = runBlocking {
         server.enqueue(MockResponse().setBody("x").setHeadersDelay(10, TimeUnit.SECONDS))
         val fetch = async(Dispatchers.IO) { fetcher(callTimeoutMs = 60_000).fetch() }
-        // The request is out and waiting on the headers.
-        delay(500)
+        // Wait until the request is out and waiting on the headers. A fixed delay passed even
+        // when it wasn't (a slow runner cancelled before sending), so the test could stop
+        // testing what it says without failing.
+        assertNotNull(server.takeRequest(10, TimeUnit.SECONDS))
         val start = System.nanoTime()
         withTimeout(5_000) {
             fetch.cancel()

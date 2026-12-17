@@ -1,5 +1,7 @@
 package com.kevintcoughlin.smodr.network
 
+import android.util.Log
+import com.kevintcoughlin.smodr.UrlRedaction
 import okhttp3.Interceptor
 import okhttp3.OkHttpClient
 import okhttp3.logging.HttpLoggingInterceptor
@@ -12,6 +14,7 @@ import java.util.concurrent.TimeUnit
  * Adjust BASE_URL and interceptors as real endpoints are integrated.
  */
 object RetrofitClient {
+    private const val LOG_TAG = "OkHttp"
     private const val BASE_URL = "https://example.com/api/" // TODO replace with real base URL
 
     /**
@@ -25,7 +28,9 @@ object RetrofitClient {
     internal const val ACCEPT_HEADER = "application/rss+xml, application/atom+xml, application/xml, text/xml, */*"
 
     private val loggingInterceptor: Interceptor by lazy {
-        HttpLoggingInterceptor().apply { level = HttpLoggingInterceptor.Level.BASIC }
+        // Request lines carry the full address; a private feed's key must not reach logcat.
+        HttpLoggingInterceptor { message -> Log.i(LOG_TAG, UrlRedaction.redactUrlsIn(message)) }
+            .apply { level = HttpLoggingInterceptor.Level.BASIC }
     }
 
     /**

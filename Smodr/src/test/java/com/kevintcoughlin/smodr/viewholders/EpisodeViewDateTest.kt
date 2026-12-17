@@ -41,4 +41,24 @@ class EpisodeViewDateTest {
         assertNull(EpisodeView.parsePubDate("Wed, 06 Foo 2024 10:00:00 +0000"))
         assertNull(EpisodeView.parsePubDate("Wed, 06 Apr 2024 25:00:00 +0000"))
     }
+
+    @Test
+    fun `ISO dates with a +0000 offset are read strictly`() {
+        assertEquals(at(2026, 12, 16, 10, 0, 0, 0), EpisodeView.parsePubDate("2026-12-16T10:00:00+0000"))
+        // The "+0000" formatter resolved leniently: Feb 30 read as Feb 28, 24:00 as the next day.
+        assertNull(EpisodeView.parsePubDate("2026-02-30T10:00:00+0000"))
+        assertNull(EpisodeView.parsePubDate("2026-04-31T10:00:00+0000"))
+        assertNull(EpisodeView.parsePubDate("2026-12-16T24:00:00+0000"))
+        assertNull(EpisodeView.parsePubDate("2026-02-30T10:00:00+00:00"))
+    }
+
+    @Test
+    fun `titles, numbers and signed years are not dates`() {
+        // What podr's Date() read loosely (podr#233): "Episode 12" as December 2001, and so on.
+        assertNull(EpisodeView.parsePubDate("Episode 12"))
+        assertNull(EpisodeView.parsePubDate("12"))
+        assertNull(EpisodeView.parsePubDate("1e3"))
+        assertNull(EpisodeView.parsePubDate("+12026-12-16T10:00:00+00:00"))
+        assertNull(EpisodeView.parsePubDate("Wed, 30 Feb 2026 10:00:00 GMT"))
+    }
 }

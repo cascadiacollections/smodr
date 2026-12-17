@@ -153,7 +153,7 @@ class MainActivity : AppCompatActivity(), SeekBar.OnSeekBarChangeListener, Episo
 
     // Episode selection
 
-    override fun playEpisode(item: Item, podcastTitle: String) {
+    override fun playEpisode(item: Item, podcastTitle: String, artworkUrl: String?) {
         val uri = item.uri ?: return
         currentItem = item
         binding.episodeTitle.text = item.title
@@ -163,7 +163,8 @@ class MainActivity : AppCompatActivity(), SeekBar.OnSeekBarChangeListener, Episo
                 .putExtra(MediaService.INTENT_EPISODE_URL, uri.toString())
                 .putExtra(MediaService.INTENT_EPISODE_KEY, item.guid)
                 .putExtra(MediaService.INTENT_EPISODE_TITLE, item.title)
-                .putExtra(MediaService.INTENT_PODCAST_TITLE, podcastTitle),
+                .putExtra(MediaService.INTENT_PODCAST_TITLE, podcastTitle)
+                .putExtra(MediaService.INTENT_ARTWORK_URL, artworkUrl),
         )
     }
 
