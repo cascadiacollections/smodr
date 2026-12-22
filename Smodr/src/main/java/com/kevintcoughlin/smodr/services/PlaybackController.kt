@@ -375,6 +375,7 @@ class PlaybackController<S : Any>(
             focusRequested = true
         }
         resumeOnFocusGain = false
+        if (state == State.COMPLETED) lastKnownPosition = 0
         engine.start()
         state = State.STARTED
         listener?.onStartPlayback()

@@ -987,4 +987,33 @@ class PlaybackControllerTest {
         assertEquals(180_000, focusedPlayer.position)
         assertEquals(emptyList<String>(), focusedPlayer.violations)
     }
+
+    @Test
+    fun `an error right after replaying a completed episode retries from the beginning`() {
+        playToStarted()
+        player.play(590_000)
+        assertEquals(590_000, controller.currentPosition)
+        player.reachEnd()
+        player.drain()
+        assertEquals(State.COMPLETED, controller.state)
+
+        // Replay from completion restarts the player at 0; an error before the next
+        // position poll must not jump back to the stale end-of-episode position.
+        controller.resume()
+        assertEquals(State.STARTED, controller.state)
+        assertEquals(0, player.position)
+
+        assertTrue(player.fail())
+        player.drain()
+        assertEquals(State.IDLE, controller.state)
+        assertEquals(0, controller.currentPosition)
+        assertEquals(null, controller.savablePosition)
+
+        controller.resume()
+        player.finishPreparing()
+        player.drain()
+        assertEquals(State.STARTED, controller.state)
+        assertEquals(0, player.position)
+        assertNoViolations()
+    }
 }
