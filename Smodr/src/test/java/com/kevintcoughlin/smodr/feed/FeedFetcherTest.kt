@@ -5,11 +5,13 @@ import com.kevintcoughlin.smodr.network.SmodrEmptyBodyException
 import com.kevintcoughlin.smodr.network.SmodrHttpException
 import com.kevintcoughlin.smodr.network.SmodrNetworkException
 import com.kevintcoughlin.smodr.network.SmodrTooLargeException
+import java.net.UnknownHostException
 import java.util.concurrent.TimeUnit
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
+import okhttp3.Dns
 import okhttp3.OkHttpClient
 import okhttp3.mockwebserver.MockResponse
 import okhttp3.mockwebserver.MockWebServer
@@ -157,5 +159,46 @@ class FeedFetcherTest {
         val networkError = fetchFails<SmodrNetworkException>(secretFetcher())
         assertFalse(networkError.message!!, networkError.message!!.contains("s3cr3t"))
         assertFalse(networkError.message!!, networkError.message!!.contains("a8F3k29Dq0LmZ7xY1bWc"))
+    }
+
+    @Test
+    fun `cross-scheme redirects are refused while same-scheme redirects succeed`() {
+        val lookedUpHosts = mutableListOf<String>()
+        val trackingDns = Dns { hostname ->
+            lookedUpHosts += hostname
+            if (hostname == "redirected.example.test") throw UnknownHostException(hostname)
+            Dns.SYSTEM.lookup(hostname)
+        }
+        val baseClient = OkHttpClient.Builder()
+            .readTimeout(5, TimeUnit.SECONDS)
+            .dns(trackingDns)
+            .build()
+        val bounded = FeedFetcher.boundedClient(baseClient)
+        assertFalse("boundedClient must disable cross-scheme SSL redirects", bounded.followSslRedirects)
+
+        // Cross-scheme redirect (HTTP -> HTTPS, and symmetrically HTTPS -> HTTP in production)
+        // must not be followed so feed fetches never downgrade from HTTPS to plain HTTP.
+        val crossSchemeFetcher = FeedFetcher(baseClient, server.url("/downgrade.rss").toString(), maxBytes = 1_000)
+        server.enqueue(
+            MockResponse()
+                .setResponseCode(302)
+                .addHeader("Location", "https://redirected.example.test/feed.rss"),
+        )
+        val redirectError = fetchFails<SmodrHttpException>(crossSchemeFetcher)
+        assertEquals(302, redirectError.code)
+        assertTrue(
+            "Cross-scheme redirect target must not be contacted: $lookedUpHosts",
+            "redirected.example.test" !in lookedUpHosts,
+        )
+
+        // Same-scheme redirects still work as usual.
+        val sameSchemeFetcher = FeedFetcher(bounded, server.url("/redirect.rss").toString(), maxBytes = 1_000)
+        server.enqueue(
+            MockResponse()
+                .setResponseCode(302)
+                .addHeader("Location", server.url("/final.rss").toString()),
+        )
+        server.enqueue(MockResponse().setBody("<rss/>"))
+        assertArrayEquals("<rss/>".toByteArray(), runBlocking { sameSchemeFetcher.fetch() })
     }
 }
