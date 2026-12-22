@@ -628,6 +628,24 @@ class PlaybackControllerTest {
     }
 
     @Test
+    fun `a stray focus gain after a refused resume does not start without focus`() {
+        focusedToStarted()
+        focus.lose(transient = true)
+        focus.grant = false
+        focused.resume()
+        assertEquals(StrictPlayer.S.PAUSED, focusedPlayer.state)
+        assertFalse(focus.registered)
+
+        // Focus was refused and abandoned; a queued gain callback must ask again
+        // rather than treating the abandoned request as still registered.
+        focused.onAudioFocusGained()
+        assertFalse("started playing without holding audio focus", focused.isPlaying)
+        assertEquals(StrictPlayer.S.PAUSED, focusedPlayer.state)
+        assertEquals(3, focus.requests)
+        assertEquals(2, focus.abandons)
+    }
+
+    @Test
     fun `a pause during a call is kept when the call ends`() {
         focusedToStarted()
         focus.lose(transient = true)
