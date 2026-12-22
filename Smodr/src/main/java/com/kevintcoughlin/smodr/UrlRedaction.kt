@@ -51,7 +51,49 @@ object UrlRedaction {
 
     /** [text] with every http(s) address in it redacted, for log lines and error messages. */
     fun redactUrlsIn(text: String): String =
-        if (!text.contains("://")) text else URL_IN_TEXT.replace(text) { redactUrl(it.value) }
+        if (!text.contains("://")) {
+            text
+        } else {
+            URL_IN_TEXT.replace(text) { match ->
+                val raw = match.value
+                val end = trimTrailingPunctuation(raw)
+                redactUrl(raw.substring(0, end)) + raw.substring(end)
+            }
+        }
+
+    /**
+     * Index past the URL portion of [raw], leaving trailing sentence punctuation and unbalanced
+     * closing delimiters (`)`, `]`, `}`) outside the URL so secret path segments aren't masked
+     * by adjacent prose punctuation and balanced IPv6 hosts like `[::1]` stay intact.
+     */
+    private fun trimTrailingPunctuation(raw: String): Int {
+        var end = raw.length
+        while (end > 0) {
+            val ch = raw[end - 1]
+            val strip = when (ch) {
+                '.', ',', ';', ':' -> true
+                ')' -> hasUnmatchedClose(raw, end, '(', ')')
+                ']' -> hasUnmatchedClose(raw, end, '[', ']')
+                '}' -> hasUnmatchedClose(raw, end, '{', '}')
+                else -> false
+            }
+            if (!strip) break
+            end--
+        }
+        return end
+    }
+
+    private fun hasUnmatchedClose(text: String, end: Int, open: Char, close: Char): Boolean {
+        var opens = 0
+        var closes = 0
+        for (i in 0 until end) {
+            when (text[i]) {
+                open -> opens++
+                close -> closes++
+            }
+        }
+        return closes > opens
+    }
 
     private fun redactSegment(segment: String): String {
         val extension = EXTENSION.find(segment)?.value.orEmpty()

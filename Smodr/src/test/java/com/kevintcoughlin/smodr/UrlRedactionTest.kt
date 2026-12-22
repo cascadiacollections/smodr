@@ -94,12 +94,73 @@ class UrlRedactionTest {
     }
 
     @Test
+    fun `addresses followed by punctuation in free text still redact secret path segments and preserve delimiters`() {
+        assertEquals(
+            "failed (https://feeds.example.com/private/…)",
+            redactUrlsIn("failed (https://feeds.example.com/private/a8F3k29Dq0LmZ7xY1bWc)"),
+        )
+        assertEquals(
+            "failed (https://feeds.example.com/ep.mp3?…)",
+            redactUrlsIn("failed (https://feeds.example.com/ep.mp3?token=s3cr3t)"),
+        )
+        assertEquals(
+            "see https://example.com/u/….",
+            redactUrlsIn("see https://example.com/u/2c15a656-f736-11f1-a673-b3da43a10b01."),
+        )
+        assertEquals(
+            "url=[https://feeds.example.com/private/….mp3], retrying",
+            redactUrlsIn("url=[https://feeds.example.com/private/a8F3k29Dq0LmZ7xY1bWc.mp3], retrying"),
+        )
+        assertEquals(
+            "https://[::1]/ep.mp3?…",
+            redactUrlsIn("https://[::1]/ep.mp3?token=s3cr3t"),
+        )
+        assertEquals(
+            "https://[::1]",
+            redactUrlsIn("https://[::1]"),
+        )
+    }
+
+    @Test
     fun `log events redact their message and attributes`() {
         val line = AppLogger.format(
             AppLogger.Event("play", mapOf("url" to "https://a.example/x.mp3?token=abc")),
             "starting https://u:pw@a.example/x.mp3",
         )
         assertEquals("play: starting https://a.example/x.mp3 | url=https://a.example/x.mp3?…", line)
+    }
+
+    @Test
+    fun `log events with multiple attributes redact secret urls without swallowing following attributes`() {
+        val line = AppLogger.format(
+            AppLogger.Event(
+                "play",
+                linkedMapOf(
+                    "url" to "https://feeds.example.com/private/a8F3k29Dq0LmZ7xY1bWc.mp3",
+                    "status" to "500",
+                ),
+            ),
+            "failed",
+        )
+        assertEquals(
+            "play: failed | url=https://feeds.example.com/private/….mp3,status=500",
+            line,
+        )
+
+        val queryLine = AppLogger.format(
+            AppLogger.Event(
+                "play",
+                linkedMapOf(
+                    "url" to "https://a.example/x.mp3?token=s3cr3t",
+                    "status" to "500",
+                ),
+            ),
+            "failed",
+        )
+        assertEquals(
+            "play: failed | url=https://a.example/x.mp3?…,status=500",
+            queryLine,
+        )
     }
 
     @Test
