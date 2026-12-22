@@ -2,7 +2,9 @@ package com.kevintcoughlin.smodr.services
 
 import com.kevintcoughlin.smodr.feed.FeedParser
 import com.kevintcoughlin.smodr.models.secureArtworkUrl
+import java.net.UnknownHostException
 import java.util.concurrent.TimeUnit
+import okhttp3.Dns
 import okhttp3.OkHttpClient
 import okhttp3.mockwebserver.MockResponse
 import okhttp3.mockwebserver.MockWebServer
@@ -12,6 +14,7 @@ import org.junit.After
 import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Rule
 import org.junit.Test
@@ -73,6 +76,46 @@ class ArtworkLoaderTest {
         server.enqueue(MockResponse().setBody("img"))
         assertNull(loader().fetch(server.url("/a.jpg").toString()))
         assertEquals(0, server.requestCount)
+    }
+
+    @Test
+    fun `cross-scheme redirects are refused while same-scheme redirects succeed`() {
+        val lookedUpHosts = mutableListOf<String>()
+        val trackingDns = Dns { hostname ->
+            lookedUpHosts += hostname
+            if (hostname == "redirected.example.test") throw UnknownHostException(hostname)
+            Dns.SYSTEM.lookup(hostname)
+        }
+        val customLoader = ArtworkLoader(
+            OkHttpClient.Builder()
+                .readTimeout(5, TimeUnit.SECONDS)
+                .dns(trackingDns)
+                .build(),
+            maxBytes = 1_000,
+        )
+
+        // Cross-scheme redirect (HTTP -> HTTPS, and symmetrically HTTPS -> HTTP in production)
+        // must not be followed so artwork fetches never downgrade from HTTPS to plain HTTP.
+        server.enqueue(
+            MockResponse()
+                .setResponseCode(302)
+                .addHeader("Location", "https://redirected.example.test/art.jpg"),
+        )
+        assertNull(customLoader.download(server.url("/downgrade.jpg").toString()))
+        assertTrue(
+            "Cross-scheme redirect target must not be contacted: $lookedUpHosts",
+            "redirected.example.test" !in lookedUpHosts,
+        )
+
+        // Same-scheme redirects still work as usual.
+        val expected = ByteArray(16) { 3 }
+        server.enqueue(
+            MockResponse()
+                .setResponseCode(302)
+                .addHeader("Location", server.url("/final.jpg").toString()),
+        )
+        server.enqueue(MockResponse().setBody(Buffer().write(expected)))
+        assertArrayEquals(expected, customLoader.download(server.url("/redirect.jpg").toString()))
     }
 
     @Test

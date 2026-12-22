@@ -20,7 +20,10 @@ class ArtworkLoader(
     private val maxBytes: Long = MAX_BYTES,
     private val maxSide: Int = MAX_SIDE,
 ) {
-    private val client = client.newBuilder().callTimeout(CALL_TIMEOUT_SECONDS, TimeUnit.SECONDS).build()
+    private val client = client.newBuilder()
+        .callTimeout(CALL_TIMEOUT_SECONDS, TimeUnit.SECONDS)
+        .followSslRedirects(false)
+        .build()
 
     /** The decoded artwork, or null. Blocks: call it off the main thread. */
     fun load(url: String): Bitmap? {
