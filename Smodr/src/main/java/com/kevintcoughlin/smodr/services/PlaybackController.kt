@@ -146,6 +146,7 @@ class PlaybackController<S : Any>(
         lastKnownPosition = startAt.coerceAtLeast(0)
         resumeAt = startAt.coerceAtLeast(0)
         earlyEndAt = null
+        resumeOnFocusGain = false
         engine.reset()
         state = State.IDLE
         if (wasPlaying) listener?.onStopPlayback()
