@@ -361,6 +361,7 @@ class PlaybackController<S : Any>(
                 // A call is in progress, say. Stay paused rather than play over it. The refused
                 // request is given back too: AudioManager kept its listener, which held the
                 // whole service after it was destroyed (LeakCanary, Pixel 10).
+                focusRequested = false
                 focus.abandon()
                 log("Audio focus refused; not starting", null)
                 val wasWaiting = state == State.PREPARING || playWhenReady
