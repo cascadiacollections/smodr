@@ -158,6 +158,7 @@ class PlaybackController<S : Any>(
             State.PREPARING -> playWhenReady = true
             // prepareAsync is valid in Stopped, so a stopped episode can play again.
             State.STOPPED -> {
+                lastKnownPosition = 0
                 playWhenReady = true
                 engine.prepareAsync()
                 state = State.PREPARING
@@ -197,6 +198,7 @@ class PlaybackController<S : Any>(
         when (state) {
             State.PREPARED, State.STARTED, State.PAUSED, State.COMPLETED -> {
                 engine.stop()
+                lastKnownPosition = 0
                 state = State.STOPPED
                 listener?.onStopPlayback()
             }

@@ -1016,4 +1016,33 @@ class PlaybackControllerTest {
         assertEquals(0, player.position)
         assertNoViolations()
     }
+
+    @Test
+    fun `an error right after resuming a stopped episode retries from the beginning`() {
+        playToStarted()
+        player.play(120_000)
+        assertEquals(120_000, controller.currentPosition)
+        controller.stop()
+        assertEquals(State.STOPPED, controller.state)
+
+        // Resuming from STOPPED prepares the player from 0; an error before the next
+        // position poll must not jump back to the stale pre-stop position.
+        controller.resume()
+        player.finishPreparing()
+        player.drain()
+        assertEquals(State.STARTED, controller.state)
+
+        assertTrue(player.fail())
+        player.drain()
+        assertEquals(State.IDLE, controller.state)
+        assertEquals(0, controller.currentPosition)
+        assertEquals(null, controller.savablePosition)
+
+        controller.resume()
+        player.finishPreparing()
+        player.drain()
+        assertEquals(State.STARTED, controller.state)
+        assertEquals(0, player.position)
+        assertNoViolations()
+    }
 }
