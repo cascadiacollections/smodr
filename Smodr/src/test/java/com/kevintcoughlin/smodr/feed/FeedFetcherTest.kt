@@ -18,6 +18,7 @@ import okio.Buffer
 import org.junit.After
 import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertTrue
 import org.junit.Assert.fail
@@ -126,5 +127,35 @@ class FeedFetcherTest {
         }
         assertTrue(fetch.isCancelled)
         assertTrue((System.nanoTime() - start) / 1_000_000 < 5_000)
+    }
+
+    @Test
+    fun `fetch errors redact query tokens and secret path segments from the feed URL`() {
+        val secretUrl = server.url("/private/a8F3k29Dq0LmZ7xY1bWc.rss?token=s3cr3t").toString()
+        fun secretFetcher() = FeedFetcher(
+            OkHttpClient.Builder().callTimeout(5_000, TimeUnit.MILLISECONDS).build(),
+            secretUrl,
+            maxBytes = 10,
+        )
+
+        server.enqueue(MockResponse().setResponseCode(503))
+        val httpError = fetchFails<SmodrHttpException>(secretFetcher())
+        assertFalse(httpError.message!!, httpError.message!!.contains("s3cr3t"))
+        assertFalse(httpError.message!!, httpError.message!!.contains("a8F3k29Dq0LmZ7xY1bWc"))
+
+        server.enqueue(MockResponse().setBody("x".repeat(20)))
+        val tooLargeError = fetchFails<SmodrTooLargeException>(secretFetcher())
+        assertFalse(tooLargeError.message!!, tooLargeError.message!!.contains("s3cr3t"))
+        assertFalse(tooLargeError.message!!, tooLargeError.message!!.contains("a8F3k29Dq0LmZ7xY1bWc"))
+
+        server.enqueue(MockResponse().setBody(""))
+        val emptyError = fetchFails<SmodrEmptyBodyException>(secretFetcher())
+        assertFalse(emptyError.message!!, emptyError.message!!.contains("s3cr3t"))
+        assertFalse(emptyError.message!!, emptyError.message!!.contains("a8F3k29Dq0LmZ7xY1bWc"))
+
+        server.enqueue(MockResponse().setSocketPolicy(SocketPolicy.DISCONNECT_AT_START))
+        val networkError = fetchFails<SmodrNetworkException>(secretFetcher())
+        assertFalse(networkError.message!!, networkError.message!!.contains("s3cr3t"))
+        assertFalse(networkError.message!!, networkError.message!!.contains("a8F3k29Dq0LmZ7xY1bWc"))
     }
 }

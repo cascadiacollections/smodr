@@ -1,6 +1,7 @@
 package com.kevintcoughlin.smodr.network
 
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import java.io.IOException
@@ -43,5 +44,24 @@ class SmodrDataExceptionTest {
         assertTrue(SmodrEmptyBodyException("/feed") is SmodrDataException)
         assertTrue(SmodrDecodeException("/feed", RuntimeException()) is SmodrDataException)
         assertTrue(SmodrNetworkException("/feed", IOException()) is SmodrDataException)
+    }
+
+    @Test
+    fun `exception messages redact credentials, tokens and secret path segments in endpoint URLs`() {
+        val secretUrl = "https://listener:hunter2@feeds.example.com/private/a8F3k29Dq0LmZ7xY1bWc.rss?token=s3cr3t#frag"
+        val exceptions = listOf(
+            SmodrHttpException(503, secretUrl),
+            SmodrEmptyBodyException(secretUrl),
+            SmodrDecodeException(secretUrl, RuntimeException("bad xml")),
+            SmodrNetworkException(secretUrl, IOException("timeout")),
+            SmodrTooLargeException(secretUrl, 1_024L),
+        )
+        for (exception in exceptions) {
+            val message = exception.message!!
+            assertTrue("expected redacted host/path in: $message", message.contains("https://feeds.example.com/private/….rss?…"))
+            listOf("listener", "hunter2", "a8F3k29Dq0LmZ7xY1bWc", "s3cr3t", "frag").forEach { secret ->
+                assertFalse("$secret leaked in: $message", message.contains(secret))
+            }
+        }
     }
 }

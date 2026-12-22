@@ -1,5 +1,6 @@
 package com.kevintcoughlin.smodr.network
 
+import com.kevintcoughlin.smodr.UrlRedaction
 import java.io.IOException
 
 /**
@@ -17,27 +18,27 @@ sealed class SmodrDataException(
 class SmodrHttpException(
     val code: Int,
     endpoint: String,
-) : SmodrDataException("HTTP $code while requesting $endpoint")
+) : SmodrDataException("HTTP $code while requesting ${UrlRedaction.redactUrl(endpoint)}")
 
 /** The server returned a 2xx response but with an empty body for [endpoint]. */
 class SmodrEmptyBodyException(
     endpoint: String,
-) : SmodrDataException("Empty response body from $endpoint")
+) : SmodrDataException("Empty response body from ${UrlRedaction.redactUrl(endpoint)}")
 
 /** The response body from [endpoint] could not be decoded. */
 class SmodrDecodeException(
     endpoint: String,
     cause: Throwable,
-) : SmodrDataException("Failed to decode response from $endpoint", cause)
+) : SmodrDataException("Failed to decode response from ${UrlRedaction.redactUrl(endpoint)}", cause)
 
 /** A low-level I/O or connectivity failure occurred when requesting [endpoint]. */
 class SmodrNetworkException(
     endpoint: String,
     cause: IOException,
-) : SmodrDataException("Network request failed for $endpoint", cause)
+) : SmodrDataException("Network request failed for ${UrlRedaction.redactUrl(endpoint)}", cause)
 
 /** The response from [endpoint] was larger than the [limit] in bytes this app reads. */
 class SmodrTooLargeException(
     endpoint: String,
     val limit: Long,
-) : SmodrDataException("Response from $endpoint is larger than $limit bytes")
+) : SmodrDataException("Response from ${UrlRedaction.redactUrl(endpoint)} is larger than $limit bytes")
