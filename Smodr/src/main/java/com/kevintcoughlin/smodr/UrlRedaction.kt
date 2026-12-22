@@ -44,7 +44,7 @@ object UrlRedaction {
         val afterAuthority = rest.substring(authorityEnd)
         val pathEnd = afterAuthority.indexOfFirst { it == '?' || it == '#' }
             .let { if (it < 0) afterAuthority.length else it }
-        val path = afterAuthority.substring(0, pathEnd).split('/').joinToString("/", transform = ::redactSegment)
+        val path = redactPath(afterAuthority.substring(0, pathEnd))
         val hasQuery = afterAuthority.getOrNull(pathEnd) == '?'
         return "$prefix$host$path${if (hasQuery) "?$ELLIPSIS" else ""}"
     }
@@ -94,6 +94,24 @@ object UrlRedaction {
         }
         return closes > opens
     }
+
+    private fun redactPath(path: String): String {
+        val segments = path.split('/')
+        return segments.mapIndexed { index, segment ->
+            val cleaned = if (isEmbeddedHttpAuthority(segments, index)) {
+                segment.substringAfterLast('@')
+            } else {
+                segment
+            }
+            redactSegment(cleaned)
+        }.joinToString("/")
+    }
+
+    private fun isEmbeddedHttpAuthority(segments: List<String>, index: Int): Boolean =
+        index >= 2 &&
+            segments[index - 1].isEmpty() &&
+            (segments[index - 2].equals("http:", ignoreCase = true) ||
+                segments[index - 2].equals("https:", ignoreCase = true))
 
     private fun redactSegment(segment: String): String {
         val extension = EXTENSION.find(segment)?.value.orEmpty()
