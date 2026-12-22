@@ -1128,4 +1128,55 @@ class PlaybackControllerTest {
         assertEquals(listOf("stop"), listener.events)
         assertNoViolations()
     }
+
+    @Test
+    fun `pause or permanent focus loss while waiting for focus reports stop`() {
+        focusedToStarted()
+        focus.lose(transient = true)
+        assertTrue(focused.isWaitingForFocus)
+        assertEquals(listOf("start", "stop"), focusedListener.events)
+
+        focused.pause()
+        assertFalse(focused.isWaitingForFocus)
+        assertEquals(listOf("start", "stop", "stop"), focusedListener.events)
+
+        // Permanent loss arriving during a transient loss also ends the focus wait.
+        focused.resume()
+        focus.lose(transient = true)
+        assertTrue(focused.isWaitingForFocus)
+        focus.lose(transient = false)
+        assertFalse(focused.isWaitingForFocus)
+        assertEquals(listOf("start", "stop", "stop", "start", "stop", "stop"), focusedListener.events)
+        assertEquals(emptyList<String>(), focusedPlayer.violations)
+    }
+
+    @Test
+    fun `an error while waiting for focus reports stop`() {
+        focusedToStarted()
+        focus.lose(transient = true)
+        assertTrue(focused.isWaitingForFocus)
+        assertEquals(listOf("start", "stop"), focusedListener.events)
+
+        assertTrue(focusedPlayer.fail())
+        focusedPlayer.drain()
+        assertEquals(State.IDLE, focused.state)
+        assertFalse(focused.isWaitingForFocus)
+        assertEquals(listOf("start", "stop", "stop"), focusedListener.events)
+        assertEquals(emptyList<String>(), focusedPlayer.violations)
+    }
+
+    @Test
+    fun `a setDataSource failure while waiting for focus reports stop`() {
+        focusedToStarted()
+        focus.lose(transient = true)
+        assertTrue(focused.isWaitingForFocus)
+        assertEquals(listOf("start", "stop"), focusedListener.events)
+
+        focusedPlayer.failSetDataSource = true
+        focused.play("https://example.com/bad.mp3")
+        assertEquals(State.IDLE, focused.state)
+        assertFalse(focused.isWaitingForFocus)
+        assertEquals(listOf("start", "stop", "stop"), focusedListener.events)
+        assertEquals(emptyList<String>(), focusedPlayer.violations)
+    }
 }
