@@ -1081,4 +1081,51 @@ class PlaybackControllerTest {
         assertEquals(0, player.position)
         assertNoViolations()
     }
+
+    @Test
+    fun `stop while preparing or idle clears pending resume position`() {
+        controller.play("https://example.com/a.mp3", startAt = 120_000)
+        assertEquals(State.PREPARING, controller.state)
+        controller.stop()
+        assertEquals(State.IDLE, controller.state)
+        assertEquals(0, controller.currentPosition)
+        assertEquals(null, controller.savablePosition)
+
+        controller.resume()
+        player.finishPreparing()
+        player.drain()
+        assertEquals(State.STARTED, controller.state)
+        assertEquals(0, player.position)
+
+        // Also clear saved retry position if stop() is called while IDLE after an error.
+        player.play(95_000)
+        assertEquals(95_000, controller.currentPosition)
+        assertTrue(player.fail())
+        player.drain()
+        assertEquals(State.IDLE, controller.state)
+        assertEquals(95_000, controller.savablePosition)
+
+        controller.stop()
+        assertEquals(0, controller.currentPosition)
+        assertEquals(null, controller.savablePosition)
+        controller.resume()
+        player.finishPreparing()
+        player.drain()
+        assertEquals(State.STARTED, controller.state)
+        assertEquals(0, player.position)
+        assertNoViolations()
+    }
+
+    @Test
+    fun `a setDataSource failure while switching from a preparing episode reports stop`() {
+        controller.play("https://example.com/a.mp3")
+        assertTrue(controller.isStarting)
+
+        player.failSetDataSource = true
+        controller.play("https://example.com/bad.mp3")
+        assertEquals(State.IDLE, controller.state)
+        assertFalse(controller.isStarting)
+        assertEquals(listOf("stop"), listener.events)
+        assertNoViolations()
+    }
 }

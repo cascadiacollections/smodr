@@ -142,6 +142,7 @@ class PlaybackController<S : Any>(
     fun play(newSource: S, startAt: Int = 0) {
         if (state == State.RELEASED) return
         val wasPlaying = isPlaying
+        val wasStarting = isStarting
         source = newSource
         lastKnownPosition = startAt.coerceAtLeast(0)
         resumeAt = startAt.coerceAtLeast(0)
@@ -151,6 +152,7 @@ class PlaybackController<S : Any>(
         state = State.IDLE
         if (wasPlaying) listener?.onStopPlayback()
         prepare(newSource)
+        if (wasStarting && !isStarting) listener?.onStopPlayback()
     }
 
     fun resume() {
@@ -194,12 +196,15 @@ class PlaybackController<S : Any>(
     }
 
     fun stop() {
+        if (state == State.RELEASED) return
         resumeOnFocusGain = false
         abandonFocus()
+        resumeAt = 0
+        lastKnownPosition = 0
+        earlyEndAt = null
         when (state) {
             State.PREPARED, State.STARTED, State.PAUSED, State.COMPLETED -> {
                 engine.stop()
-                lastKnownPosition = 0
                 state = State.STOPPED
                 listener?.onStopPlayback()
             }
