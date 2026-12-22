@@ -338,6 +338,8 @@ class PlaybackController<S : Any>(
             engine.reset()
             state = State.IDLE
             playWhenReady = false
+            resumeOnFocusGain = false
+            abandonFocus()
         }
     }
 

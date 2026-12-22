@@ -719,6 +719,41 @@ class PlaybackControllerTest {
     }
 
     @Test
+    fun `a setDataSource failure while switching episodes abandons focus`() {
+        focusedToStarted()
+        assertTrue(focus.registered)
+
+        focusedPlayer.failSetDataSource = true
+        focused.play("https://example.com/bad.mp3")
+        assertEquals(State.IDLE, focused.state)
+        assertFalse("focus leaked after setDataSource failure", focus.registered)
+        assertFalse("listener leaked after setDataSource failure", focus.listenerHeld)
+        assertEquals(1, focus.abandons)
+        assertEquals(emptyList<String>(), focusedPlayer.violations)
+    }
+
+    @Test
+    fun `a setDataSource failure during a transient focus loss clears focus wait and abandons focus`() {
+        focusedToStarted()
+        focus.lose(transient = true)
+        assertTrue(focused.isWaitingForFocus)
+        assertTrue(focus.registered)
+
+        focusedPlayer.failSetDataSource = true
+        focused.play("https://example.com/bad.mp3")
+        assertEquals(State.IDLE, focused.state)
+        assertFalse("isWaitingForFocus stayed true after setDataSource failure", focused.isWaitingForFocus)
+        assertFalse("focus leaked after setDataSource failure", focus.registered)
+        assertEquals(1, focus.abandons)
+
+        focusedPlayer.failSetDataSource = false
+        focused.onAudioFocusGained()
+        assertEquals(State.IDLE, focused.state)
+        assertFalse(focused.isPlaying)
+        assertEquals(emptyList<String>(), focusedPlayer.violations)
+    }
+
+    @Test
     fun `hasEpisode is true from the first play until release`() {
         assertFalse(controller.hasEpisode)
         controller.play("https://example.com/a.mp3")
