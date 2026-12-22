@@ -317,7 +317,7 @@ class PlaybackController<S : Any>(
         log("Playback error what=$what extra=$extra in $state", null)
         val wasActive = state == State.STARTED || state == State.PREPARING && playWhenReady
         // The player can't be asked for its position in the Error state; use the last one read.
-        if (state == State.STARTED || state == State.PAUSED) resumeAt = lastKnownPosition
+        if (state == State.PREPARED || state == State.STARTED || state == State.PAUSED) resumeAt = lastKnownPosition
         engine.reset()
         state = State.IDLE
         playWhenReady = false
