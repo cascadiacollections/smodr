@@ -1,5 +1,6 @@
 package com.kevintcoughlin.smodr.network
 
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import retrofit2.Response
@@ -22,6 +23,8 @@ class NetworkRepository(private val api: ApiService) {
                 } else {
                     NetworkResult.HttpError(response.code(), response.message(), response.errorBody()?.string())
                 }
+            } catch (e: CancellationException) {
+                throw e
             } catch (e: Exception) {
                 NetworkResult.NetworkError(e)
             }
