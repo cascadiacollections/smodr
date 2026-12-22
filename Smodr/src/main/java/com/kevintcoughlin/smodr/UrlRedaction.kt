@@ -25,24 +25,28 @@ object UrlRedaction {
     private const val ELLIPSIS = "…"
 
     /**
-     * [value] without its credentials when it is an http(s) address; anything else, such as a
-     * guid, is returned as it is.
+     * [value] without its credentials when it is an http(s) or scheme-relative (`//host/...`)
+     * address; anything else, such as a guid, is returned as it is.
      */
     fun redactUrl(value: String): String {
-        val schemeEnd = value.indexOf("://")
-        if (schemeEnd <= 0) return value
-        val scheme = value.substring(0, schemeEnd)
-        if (!scheme.equals("http", ignoreCase = true) && !scheme.equals("https", ignoreCase = true)) return value
-        val rest = value.substring(schemeEnd + 3)
+        val trimmed = value.trim()
+        val (prefix, rest) = when {
+            trimmed.startsWith("https://", ignoreCase = true) -> "https://" to trimmed.substring(8)
+            trimmed.startsWith("http://", ignoreCase = true) -> "http://" to trimmed.substring(7)
+            trimmed.startsWith("//") && !trimmed.startsWith("///") -> "//" to trimmed.substring(2)
+            else -> return value
+        }
         val authorityEnd = rest.indexOfFirst { it == '/' || it == '?' || it == '#' }
             .let { if (it < 0) rest.length else it }
-        val host = rest.substring(0, authorityEnd).substringAfterLast('@')
+        val authority = rest.substring(0, authorityEnd)
+        val host = authority.substringAfterLast('@')
+        if (prefix == "//" && (host.isEmpty() || authority.any { it.isWhitespace() })) return value
         val afterAuthority = rest.substring(authorityEnd)
         val pathEnd = afterAuthority.indexOfFirst { it == '?' || it == '#' }
             .let { if (it < 0) afterAuthority.length else it }
         val path = afterAuthority.substring(0, pathEnd).split('/').joinToString("/", transform = ::redactSegment)
         val hasQuery = afterAuthority.getOrNull(pathEnd) == '?'
-        return "${scheme.lowercase()}://$host$path${if (hasQuery) "?$ELLIPSIS" else ""}"
+        return "$prefix$host$path${if (hasQuery) "?$ELLIPSIS" else ""}"
     }
 
     /** [text] with every http(s) address in it redacted, for log lines and error messages. */

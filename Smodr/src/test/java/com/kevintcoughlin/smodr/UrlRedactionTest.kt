@@ -47,6 +47,41 @@ class UrlRedactionTest {
         assertEquals("2c15a656-f736-11f1-a673-b3da43a10b01", redactUrl("2c15a656-f736-11f1-a673-b3da43a10b01"))
         assertEquals("tag:example.com,2026:12", redactUrl("tag:example.com,2026:12"))
         assertEquals("", redactUrl(""))
+        assertEquals("//", redactUrl("//"))
+        assertEquals("///local/path?a=1", redactUrl("///local/path?a=1"))
+        assertEquals("// not a url?token=1", redactUrl("// not a url?token=1"))
+    }
+
+    @Test
+    fun `scheme-relative enclosure urls are redacted in redactUrl and analytics`() {
+        assertEquals(
+            "//cdn.example.com/private/….mp3?…",
+            redactUrl("//listener:hunter2@cdn.example.com/private/a8F3k29Dq0LmZ7xY1bWc.mp3?token=s3cr3t#t=30"),
+        )
+        assertEquals(
+            "//cdn.example.com/show/ep12.mp3?…",
+            redactUrl("  //cdn.example.com/show/ep12.mp3?token=s3cr3t  "),
+        )
+        assertEquals(
+            "//tracker.example/e/https://cdn.example/….mp3?…",
+            redactUrl("//tracker.example/e/https://cdn.example/a8F3k29Dq0LmZ7xY1bWc.mp3?token=s3cr3t"),
+        )
+        assertEquals(
+            "//cdn.example.com/play?…",
+            redactUrl("//cdn.example.com/play?next=https://other.example/x?token=s3cr3t"),
+        )
+        val item = Item(
+            guid = "//user:guidpass@cdn.example.com/ep1.mp3?token=guidsecret",
+            title = "Episode 1",
+            origEnclosureLink = "//user:urlpass@cdn.example.com/private/a8F3k29Dq0LmZ7xY1bWc.mp3?token=urlsecret",
+        )
+        val params = item.eventParams()
+        assertEquals("//cdn.example.com/ep1.mp3?…", params["guid"])
+        assertEquals("//cdn.example.com/private/….mp3?…", params["origEnclosureLink"])
+        val all = params.values.joinToString(" ")
+        listOf("guidpass", "guidsecret", "urlpass", "urlsecret", "a8F3k29Dq0LmZ7xY1bWc").forEach {
+            assertFalse("$it leaked: $all", all.contains(it))
+        }
     }
 
     @Test
