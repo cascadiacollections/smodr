@@ -754,6 +754,42 @@ class PlaybackControllerTest {
     }
 
     @Test
+    fun `switching episodes during a transient focus loss clears focus wait when focus is refused`() {
+        focusedToStarted()
+        focus.lose(transient = true)
+        assertTrue(focused.isWaitingForFocus)
+        assertTrue(focus.registered)
+
+        focus.grant = false
+        focused.play("https://example.com/b.mp3")
+        assertFalse("switching episodes must not keep stale focus wait", focused.isWaitingForFocus)
+
+        focusedPlayer.finishPreparing()
+        focusedPlayer.drain()
+        assertEquals(State.PREPARED, focused.state)
+        assertFalse(focused.isPlaying)
+        assertFalse("isWaitingForFocus must stay false after focus is refused", focused.isWaitingForFocus)
+        assertFalse(focus.registered)
+        assertEquals(emptyList<String>(), focusedPlayer.violations)
+    }
+
+    @Test
+    fun `switching episodes during a transient focus loss still starts if focus returns while preparing`() {
+        focusedToStarted()
+        focus.lose(transient = true)
+        assertTrue(focused.isWaitingForFocus)
+
+        focused.play("https://example.com/b.mp3")
+        assertFalse(focused.isWaitingForFocus)
+        focus.gain()
+        focusedPlayer.finishPreparing()
+        focusedPlayer.drain()
+        assertEquals(State.STARTED, focused.state)
+        assertTrue(focused.isPlaying)
+        assertEquals(emptyList<String>(), focusedPlayer.violations)
+    }
+
+    @Test
     fun `hasEpisode is true from the first play until release`() {
         assertFalse(controller.hasEpisode)
         controller.play("https://example.com/a.mp3")
