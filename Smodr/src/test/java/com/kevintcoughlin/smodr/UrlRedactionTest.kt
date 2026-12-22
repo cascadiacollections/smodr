@@ -85,6 +85,37 @@ class UrlRedactionTest {
     }
 
     @Test
+    fun `embedded http and https urls in redirect paths have userinfo redacted while ordinary @ segments stay`() {
+        assertEquals(
+            "https://tracker.example/e/https://cdn.example/….mp3?…",
+            redactUrl("https://tracker.example/e/https://listener:hunter2@cdn.example/a8F3k29Dq0LmZ7xY1bWc.mp3?token=s3cr3t"),
+        )
+        assertEquals(
+            "https://t1.example/e/https://t2.example/r/http://cdn.example/ep1.mp3",
+            redactUrl("https://u1:p1@t1.example/e/https://u2:p2@t2.example/r/http://u3:p3@cdn.example/ep1.mp3"),
+        )
+        assertEquals(
+            "//tracker.example/e/HTTPS://cdn.example/ep1.mp3",
+            redactUrl("//tracker.example/e/HTTPS://listener:hunter2@cdn.example/ep1.mp3"),
+        )
+        assertEquals(
+            "GET https://tracker.example/e/https://cdn.example/ep1.mp3",
+            redactUrlsIn("GET https://tracker.example/e/https://listener:hunter2@cdn.example/ep1.mp3"),
+        )
+        assertEquals(
+            "https://example.com/@show/ep1.mp3",
+            redactUrl("https://example.com/@show/ep1.mp3"),
+        )
+        val item = Item(
+            guid = "https://tracker.example/e/https://guiduser:guidpass@cdn.example/ep1.mp3",
+            origEnclosureLink = "https://tracker.example/e/https://urluser:urlpass@cdn.example/ep1.mp3",
+        )
+        val params = item.eventParams()
+        assertEquals("https://tracker.example/e/https://cdn.example/ep1.mp3", params["guid"])
+        assertEquals("https://tracker.example/e/https://cdn.example/ep1.mp3", params["origEnclosureLink"])
+    }
+
+    @Test
     fun `addresses inside log lines are redacted`() {
         assertEquals(
             "--> GET https://feeds.example.com/feed.rss?… (12ms), then https://b.example/x.mp3",
