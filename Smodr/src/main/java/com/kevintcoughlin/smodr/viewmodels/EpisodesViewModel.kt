@@ -114,12 +114,12 @@ class EpisodesViewModel(
     }
 
     private suspend fun load() {
-        _state.update { it.copy(loading = true) }
+        _state.update { it.copy(loading = true, notice = null) }
         try {
             val fresh = repository.refresh()
             if (fresh.episodes.isEmpty() && feed?.episodes?.isNotEmpty() == true) {
                 // An empty feed over a list is a publishing glitch more likely than the truth.
-                _state.update { it.copy(loading = false, problem = null) }
+                _state.update { it.copy(loading = false, problem = null, notice = null) }
             } else {
                 show(fresh, fromCache = false)
             }
@@ -146,6 +146,7 @@ class EpisodesViewModel(
                 episodes = rows(parsed),
                 loading = if (fromCache) it.loading else false,
                 problem = if (fromCache) it.problem else null,
+                notice = if (fromCache) it.notice else null,
                 fromCache = fromCache,
             )
         }
