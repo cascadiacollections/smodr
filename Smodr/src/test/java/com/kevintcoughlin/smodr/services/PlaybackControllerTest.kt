@@ -940,4 +940,51 @@ class PlaybackControllerTest {
         assertEquals(0, controller.currentPosition)
         assertEquals(null, controller.savablePosition)
     }
+
+    @Test
+    fun `an error while prepared keeps the resumed position for retry`() {
+        controller.play("https://example.com/a.mp3", startAt = 300_000)
+        controller.pause()
+        player.finishPreparing()
+        player.drain()
+        assertEquals(State.PREPARED, controller.state)
+        assertEquals(300_000, controller.currentPosition)
+
+        assertTrue(player.fail())
+        player.drain()
+        assertEquals(State.IDLE, controller.state)
+        assertEquals(300_000, controller.currentPosition)
+        assertEquals(300_000, controller.savablePosition)
+
+        controller.resume()
+        player.finishPreparing()
+        player.drain()
+        assertEquals(State.STARTED, controller.state)
+        assertEquals(300_000, player.position)
+        assertNoViolations()
+    }
+
+    @Test
+    fun `an error after refused focus while prepared keeps the resumed position`() {
+        focus.grant = false
+        focused.play("https://example.com/a.mp3", startAt = 180_000)
+        focusedPlayer.finishPreparing()
+        focusedPlayer.drain()
+        assertEquals(State.PREPARED, focused.state)
+        assertEquals(180_000, focused.currentPosition)
+
+        assertTrue(focusedPlayer.fail())
+        focusedPlayer.drain()
+        assertEquals(State.IDLE, focused.state)
+        assertEquals(180_000, focused.currentPosition)
+        assertEquals(180_000, focused.savablePosition)
+
+        focus.grant = true
+        focused.resume()
+        focusedPlayer.finishPreparing()
+        focusedPlayer.drain()
+        assertEquals(State.STARTED, focused.state)
+        assertEquals(180_000, focusedPlayer.position)
+        assertEquals(emptyList<String>(), focusedPlayer.violations)
+    }
 }
