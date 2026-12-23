@@ -95,4 +95,10 @@ class NetworkRepositoryFailureTest {
         assertTrue(job.isCancelled)
         assertEquals(null, outcome)
     }
+
+    @Test(expected = kotlinx.coroutines.CancellationException::class)
+    fun `a CancellationException from the API call propagates instead of becoming NetworkError`() = runTest {
+        NetworkRepository(ThrowingApiService { throw kotlinx.coroutines.CancellationException("cancelled") })
+            .fetchEpisode("1")
+    }
 }
