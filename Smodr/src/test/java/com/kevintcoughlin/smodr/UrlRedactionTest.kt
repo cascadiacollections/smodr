@@ -47,6 +47,72 @@ class UrlRedactionTest {
         assertEquals("2c15a656-f736-11f1-a673-b3da43a10b01", redactUrl("2c15a656-f736-11f1-a673-b3da43a10b01"))
         assertEquals("tag:example.com,2026:12", redactUrl("tag:example.com,2026:12"))
         assertEquals("", redactUrl(""))
+        assertEquals("//", redactUrl("//"))
+        assertEquals("///local/path?a=1", redactUrl("///local/path?a=1"))
+        assertEquals("// not a url?token=1", redactUrl("// not a url?token=1"))
+    }
+
+    @Test
+    fun `scheme-relative enclosure urls are redacted in redactUrl and analytics`() {
+        assertEquals(
+            "//cdn.example.com/private/….mp3?…",
+            redactUrl("//listener:hunter2@cdn.example.com/private/a8F3k29Dq0LmZ7xY1bWc.mp3?token=s3cr3t#t=30"),
+        )
+        assertEquals(
+            "//cdn.example.com/show/ep12.mp3?…",
+            redactUrl("  //cdn.example.com/show/ep12.mp3?token=s3cr3t  "),
+        )
+        assertEquals(
+            "//tracker.example/e/https://cdn.example/….mp3?…",
+            redactUrl("//tracker.example/e/https://cdn.example/a8F3k29Dq0LmZ7xY1bWc.mp3?token=s3cr3t"),
+        )
+        assertEquals(
+            "//cdn.example.com/play?…",
+            redactUrl("//cdn.example.com/play?next=https://other.example/x?token=s3cr3t"),
+        )
+        val item = Item(
+            guid = "//user:guidpass@cdn.example.com/ep1.mp3?token=guidsecret",
+            title = "Episode 1",
+            origEnclosureLink = "//user:urlpass@cdn.example.com/private/a8F3k29Dq0LmZ7xY1bWc.mp3?token=urlsecret",
+        )
+        val params = item.eventParams()
+        assertEquals("//cdn.example.com/ep1.mp3?…", params["guid"])
+        assertEquals("//cdn.example.com/private/….mp3?…", params["origEnclosureLink"])
+        val all = params.values.joinToString(" ")
+        listOf("guidpass", "guidsecret", "urlpass", "urlsecret", "a8F3k29Dq0LmZ7xY1bWc").forEach {
+            assertFalse("$it leaked: $all", all.contains(it))
+        }
+    }
+
+    @Test
+    fun `embedded http and https urls in redirect paths have userinfo redacted while ordinary @ segments stay`() {
+        assertEquals(
+            "https://tracker.example/e/https://cdn.example/….mp3?…",
+            redactUrl("https://tracker.example/e/https://listener:hunter2@cdn.example/a8F3k29Dq0LmZ7xY1bWc.mp3?token=s3cr3t"),
+        )
+        assertEquals(
+            "https://t1.example/e/https://t2.example/r/http://cdn.example/ep1.mp3",
+            redactUrl("https://u1:p1@t1.example/e/https://u2:p2@t2.example/r/http://u3:p3@cdn.example/ep1.mp3"),
+        )
+        assertEquals(
+            "//tracker.example/e/HTTPS://cdn.example/ep1.mp3",
+            redactUrl("//tracker.example/e/HTTPS://listener:hunter2@cdn.example/ep1.mp3"),
+        )
+        assertEquals(
+            "GET https://tracker.example/e/https://cdn.example/ep1.mp3",
+            redactUrlsIn("GET https://tracker.example/e/https://listener:hunter2@cdn.example/ep1.mp3"),
+        )
+        assertEquals(
+            "https://example.com/@show/ep1.mp3",
+            redactUrl("https://example.com/@show/ep1.mp3"),
+        )
+        val item = Item(
+            guid = "https://tracker.example/e/https://guiduser:guidpass@cdn.example/ep1.mp3",
+            origEnclosureLink = "https://tracker.example/e/https://urluser:urlpass@cdn.example/ep1.mp3",
+        )
+        val params = item.eventParams()
+        assertEquals("https://tracker.example/e/https://cdn.example/ep1.mp3", params["guid"])
+        assertEquals("https://tracker.example/e/https://cdn.example/ep1.mp3", params["origEnclosureLink"])
     }
 
     @Test
@@ -59,12 +125,73 @@ class UrlRedactionTest {
     }
 
     @Test
+    fun `addresses followed by punctuation in free text still redact secret path segments and preserve delimiters`() {
+        assertEquals(
+            "failed (https://feeds.example.com/private/…)",
+            redactUrlsIn("failed (https://feeds.example.com/private/a8F3k29Dq0LmZ7xY1bWc)"),
+        )
+        assertEquals(
+            "failed (https://feeds.example.com/ep.mp3?…)",
+            redactUrlsIn("failed (https://feeds.example.com/ep.mp3?token=s3cr3t)"),
+        )
+        assertEquals(
+            "see https://example.com/u/….",
+            redactUrlsIn("see https://example.com/u/2c15a656-f736-11f1-a673-b3da43a10b01."),
+        )
+        assertEquals(
+            "url=[https://feeds.example.com/private/….mp3], retrying",
+            redactUrlsIn("url=[https://feeds.example.com/private/a8F3k29Dq0LmZ7xY1bWc.mp3], retrying"),
+        )
+        assertEquals(
+            "https://[::1]/ep.mp3?…",
+            redactUrlsIn("https://[::1]/ep.mp3?token=s3cr3t"),
+        )
+        assertEquals(
+            "https://[::1]",
+            redactUrlsIn("https://[::1]"),
+        )
+    }
+
+    @Test
     fun `log events redact their message and attributes`() {
         val line = AppLogger.format(
             AppLogger.Event("play", mapOf("url" to "https://a.example/x.mp3?token=abc")),
             "starting https://u:pw@a.example/x.mp3",
         )
         assertEquals("play: starting https://a.example/x.mp3 | url=https://a.example/x.mp3?…", line)
+    }
+
+    @Test
+    fun `log events with multiple attributes redact secret urls without swallowing following attributes`() {
+        val line = AppLogger.format(
+            AppLogger.Event(
+                "play",
+                linkedMapOf(
+                    "url" to "https://feeds.example.com/private/a8F3k29Dq0LmZ7xY1bWc.mp3",
+                    "status" to "500",
+                ),
+            ),
+            "failed",
+        )
+        assertEquals(
+            "play: failed | url=https://feeds.example.com/private/….mp3,status=500",
+            line,
+        )
+
+        val queryLine = AppLogger.format(
+            AppLogger.Event(
+                "play",
+                linkedMapOf(
+                    "url" to "https://a.example/x.mp3?token=s3cr3t",
+                    "status" to "500",
+                ),
+            ),
+            "failed",
+        )
+        assertEquals(
+            "play: failed | url=https://a.example/x.mp3?…,status=500",
+            queryLine,
+        )
     }
 
     @Test

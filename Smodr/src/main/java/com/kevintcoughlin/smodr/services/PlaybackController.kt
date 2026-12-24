@@ -142,14 +142,18 @@ class PlaybackController<S : Any>(
     fun play(newSource: S, startAt: Int = 0) {
         if (state == State.RELEASED) return
         val wasPlaying = isPlaying
+        val wasStarting = isStarting
+        val wasWaitingForFocus = isWaitingForFocus
         source = newSource
         lastKnownPosition = startAt.coerceAtLeast(0)
         resumeAt = startAt.coerceAtLeast(0)
         earlyEndAt = null
+        resumeOnFocusGain = false
         engine.reset()
         state = State.IDLE
         if (wasPlaying) listener?.onStopPlayback()
         prepare(newSource)
+        if ((wasStarting || wasWaitingForFocus) && !isStarting) listener?.onStopPlayback()
     }
 
     fun resume() {
@@ -158,6 +162,7 @@ class PlaybackController<S : Any>(
             State.PREPARING -> playWhenReady = true
             // prepareAsync is valid in Stopped, so a stopped episode can play again.
             State.STOPPED -> {
+                lastKnownPosition = 0
                 playWhenReady = true
                 engine.prepareAsync()
                 state = State.PREPARING
@@ -170,30 +175,41 @@ class PlaybackController<S : Any>(
 
     /** A pause by the listener (or headphones unplugged): playback stays paused and focus goes back. */
     fun pause() {
+        val wasWaitingForFocus = resumeOnFocusGain
         resumeOnFocusGain = false
-        pausePlayback()
+        val notified = pausePlayback()
         abandonFocus()
+        if (wasWaitingForFocus && !notified) listener?.onStopPlayback()
     }
 
-    private fun pausePlayback() {
-        when (state) {
-            State.STARTED -> {
-                engine.pause()
-                lastKnownPosition = engine.currentPosition
-                state = State.PAUSED
-                listener?.onStopPlayback()
-            }
-            State.PREPARING -> {
-                playWhenReady = false
-                listener?.onStopPlayback()
-            }
-            else -> Unit
+    private fun pausePlayback(): Boolean = when (state) {
+        State.STARTED -> {
+            engine.pause()
+            lastKnownPosition = engine.currentPosition
+            state = State.PAUSED
+            listener?.onStopPlayback()
+            true
         }
+        State.PREPARING -> {
+            val wasStarting = playWhenReady
+            playWhenReady = false
+            if (wasStarting) {
+                listener?.onStopPlayback()
+                true
+            } else {
+                false
+            }
+        }
+        else -> false
     }
 
     fun stop() {
+        if (state == State.RELEASED) return
         resumeOnFocusGain = false
         abandonFocus()
+        resumeAt = 0
+        lastKnownPosition = 0
+        earlyEndAt = null
         when (state) {
             State.PREPARED, State.STARTED, State.PAUSED, State.COMPLETED -> {
                 engine.stop()
@@ -315,7 +331,7 @@ class PlaybackController<S : Any>(
     fun onError(what: Int, extra: Int): Boolean {
         if (state == State.RELEASED) return true
         log("Playback error what=$what extra=$extra in $state", null)
-        val wasActive = state == State.STARTED || state == State.PREPARING && playWhenReady
+        val wasActive = state == State.STARTED || (state == State.PREPARING && playWhenReady) || resumeOnFocusGain
         // The player can't be asked for its position in the Error state; use the last one read.
         if (state == State.PREPARED || state == State.STARTED || state == State.PAUSED) resumeAt = lastKnownPosition
         engine.reset()
@@ -375,6 +391,7 @@ class PlaybackController<S : Any>(
             focusRequested = true
         }
         resumeOnFocusGain = false
+        if (state == State.COMPLETED) lastKnownPosition = 0
         engine.start()
         state = State.STARTED
         listener?.onStartPlayback()

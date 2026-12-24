@@ -56,11 +56,14 @@ object AppLogger {
     }
 
     internal fun format(event: Event, message: String): String {
-        val text = if (event.attributes.isEmpty()) {
-            "${event.name}: $message"
+        val safeMessage = UrlRedaction.redactUrlsIn(message)
+        return if (event.attributes.isEmpty()) {
+            "${event.name}: $safeMessage"
         } else {
-            "${event.name}: $message | " + event.attributes.entries.joinToString(",") { "${it.key}=${it.value}" }
+            "${event.name}: $safeMessage | " + event.attributes.entries.joinToString(",") {
+                val safeValue = UrlRedaction.redactUrlsIn(UrlRedaction.redactUrl(it.value))
+                "${it.key}=$safeValue"
+            }
         }
-        return UrlRedaction.redactUrlsIn(text)
     }
 }

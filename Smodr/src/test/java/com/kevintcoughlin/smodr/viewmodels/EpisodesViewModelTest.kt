@@ -242,4 +242,37 @@ class EpisodesViewModelTest {
         assertNull(second.state.value.problem)
         assertEquals(3, fetches)
     }
+
+    @Test
+    fun `a subsequent refresh clears an unconsumed failure notice`() = runTest(dispatcher) {
+        val first = viewModel()
+        answer(feed("a"))
+
+        // Fail while the UI has not consumed notice (e.g. app was backgrounded).
+        first.refresh()
+        fail(SmodrNetworkException("feed", IOException("offline")))
+        assertEquals(FeedProblem.OFFLINE, first.state.value.problem)
+        assertEquals(FeedProblem.OFFLINE, first.state.value.notice)
+
+        // When a retry starts and succeeds, the stale failure notice must be cleared.
+        first.retryIfFailed()
+        advanceUntilIdle()
+        assertNull(first.state.value.notice)
+
+        answer(feed("new", "a"))
+        assertEquals(listOf("new", "a"), first.guids)
+        assertNull(first.state.value.problem)
+        assertNull(first.state.value.notice)
+
+        // Empty-feed glitch response after an unconsumed failure notice must also clear notice.
+        first.refresh()
+        fail(SmodrNetworkException("feed", IOException("offline")))
+        assertEquals(FeedProblem.OFFLINE, first.state.value.notice)
+
+        first.refresh()
+        answer(feed())
+        assertEquals(listOf("new", "a"), first.guids)
+        assertNull(first.state.value.problem)
+        assertNull(first.state.value.notice)
+    }
 }

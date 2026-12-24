@@ -754,6 +754,42 @@ class PlaybackControllerTest {
     }
 
     @Test
+    fun `switching episodes during a transient focus loss clears focus wait when focus is refused`() {
+        focusedToStarted()
+        focus.lose(transient = true)
+        assertTrue(focused.isWaitingForFocus)
+        assertTrue(focus.registered)
+
+        focus.grant = false
+        focused.play("https://example.com/b.mp3")
+        assertFalse("switching episodes must not keep stale focus wait", focused.isWaitingForFocus)
+
+        focusedPlayer.finishPreparing()
+        focusedPlayer.drain()
+        assertEquals(State.PREPARED, focused.state)
+        assertFalse(focused.isPlaying)
+        assertFalse("isWaitingForFocus must stay false after focus is refused", focused.isWaitingForFocus)
+        assertFalse(focus.registered)
+        assertEquals(emptyList<String>(), focusedPlayer.violations)
+    }
+
+    @Test
+    fun `switching episodes during a transient focus loss still starts if focus returns while preparing`() {
+        focusedToStarted()
+        focus.lose(transient = true)
+        assertTrue(focused.isWaitingForFocus)
+
+        focused.play("https://example.com/b.mp3")
+        assertFalse(focused.isWaitingForFocus)
+        focus.gain()
+        focusedPlayer.finishPreparing()
+        focusedPlayer.drain()
+        assertEquals(State.STARTED, focused.state)
+        assertTrue(focused.isPlaying)
+        assertEquals(emptyList<String>(), focusedPlayer.violations)
+    }
+
+    @Test
     fun `hasEpisode is true from the first play until release`() {
         assertFalse(controller.hasEpisode)
         controller.play("https://example.com/a.mp3")
@@ -985,6 +1021,162 @@ class PlaybackControllerTest {
         focusedPlayer.drain()
         assertEquals(State.STARTED, focused.state)
         assertEquals(180_000, focusedPlayer.position)
+        assertEquals(emptyList<String>(), focusedPlayer.violations)
+    }
+
+    @Test
+    fun `an error right after replaying a completed episode retries from the beginning`() {
+        playToStarted()
+        player.play(590_000)
+        assertEquals(590_000, controller.currentPosition)
+        player.reachEnd()
+        player.drain()
+        assertEquals(State.COMPLETED, controller.state)
+
+        // Replay from completion restarts the player at 0; an error before the next
+        // position poll must not jump back to the stale end-of-episode position.
+        controller.resume()
+        assertEquals(State.STARTED, controller.state)
+        assertEquals(0, player.position)
+
+        assertTrue(player.fail())
+        player.drain()
+        assertEquals(State.IDLE, controller.state)
+        assertEquals(0, controller.currentPosition)
+        assertEquals(null, controller.savablePosition)
+
+        controller.resume()
+        player.finishPreparing()
+        player.drain()
+        assertEquals(State.STARTED, controller.state)
+        assertEquals(0, player.position)
+        assertNoViolations()
+    }
+
+    @Test
+    fun `an error right after resuming a stopped episode retries from the beginning`() {
+        playToStarted()
+        player.play(120_000)
+        assertEquals(120_000, controller.currentPosition)
+        controller.stop()
+        assertEquals(State.STOPPED, controller.state)
+
+        // Resuming from STOPPED prepares the player from 0; an error before the next
+        // position poll must not jump back to the stale pre-stop position.
+        controller.resume()
+        player.finishPreparing()
+        player.drain()
+        assertEquals(State.STARTED, controller.state)
+
+        assertTrue(player.fail())
+        player.drain()
+        assertEquals(State.IDLE, controller.state)
+        assertEquals(0, controller.currentPosition)
+        assertEquals(null, controller.savablePosition)
+
+        controller.resume()
+        player.finishPreparing()
+        player.drain()
+        assertEquals(State.STARTED, controller.state)
+        assertEquals(0, player.position)
+        assertNoViolations()
+    }
+
+    @Test
+    fun `stop while preparing or idle clears pending resume position`() {
+        controller.play("https://example.com/a.mp3", startAt = 120_000)
+        assertEquals(State.PREPARING, controller.state)
+        controller.stop()
+        assertEquals(State.IDLE, controller.state)
+        assertEquals(0, controller.currentPosition)
+        assertEquals(null, controller.savablePosition)
+
+        controller.resume()
+        player.finishPreparing()
+        player.drain()
+        assertEquals(State.STARTED, controller.state)
+        assertEquals(0, player.position)
+
+        // Also clear saved retry position if stop() is called while IDLE after an error.
+        player.play(95_000)
+        assertEquals(95_000, controller.currentPosition)
+        assertTrue(player.fail())
+        player.drain()
+        assertEquals(State.IDLE, controller.state)
+        assertEquals(95_000, controller.savablePosition)
+
+        controller.stop()
+        assertEquals(0, controller.currentPosition)
+        assertEquals(null, controller.savablePosition)
+        controller.resume()
+        player.finishPreparing()
+        player.drain()
+        assertEquals(State.STARTED, controller.state)
+        assertEquals(0, player.position)
+        assertNoViolations()
+    }
+
+    @Test
+    fun `a setDataSource failure while switching from a preparing episode reports stop`() {
+        controller.play("https://example.com/a.mp3")
+        assertTrue(controller.isStarting)
+
+        player.failSetDataSource = true
+        controller.play("https://example.com/bad.mp3")
+        assertEquals(State.IDLE, controller.state)
+        assertFalse(controller.isStarting)
+        assertEquals(listOf("stop"), listener.events)
+        assertNoViolations()
+    }
+
+    @Test
+    fun `pause or permanent focus loss while waiting for focus reports stop`() {
+        focusedToStarted()
+        focus.lose(transient = true)
+        assertTrue(focused.isWaitingForFocus)
+        assertEquals(listOf("start", "stop"), focusedListener.events)
+
+        focused.pause()
+        assertFalse(focused.isWaitingForFocus)
+        assertEquals(listOf("start", "stop", "stop"), focusedListener.events)
+
+        // Permanent loss arriving during a transient loss also ends the focus wait.
+        focused.resume()
+        focus.lose(transient = true)
+        assertTrue(focused.isWaitingForFocus)
+        focus.lose(transient = false)
+        assertFalse(focused.isWaitingForFocus)
+        assertEquals(listOf("start", "stop", "stop", "start", "stop", "stop"), focusedListener.events)
+        assertEquals(emptyList<String>(), focusedPlayer.violations)
+    }
+
+    @Test
+    fun `an error while waiting for focus reports stop`() {
+        focusedToStarted()
+        focus.lose(transient = true)
+        assertTrue(focused.isWaitingForFocus)
+        assertEquals(listOf("start", "stop"), focusedListener.events)
+
+        assertTrue(focusedPlayer.fail())
+        focusedPlayer.drain()
+        assertEquals(State.IDLE, focused.state)
+        assertFalse(focused.isWaitingForFocus)
+        assertEquals(listOf("start", "stop", "stop"), focusedListener.events)
+        assertEquals(emptyList<String>(), focusedPlayer.violations)
+    }
+
+    @Test
+    fun `a setDataSource failure while waiting for focus reports stop`() {
+        focusedToStarted()
+        focus.lose(transient = true)
+        assertTrue(focused.isWaitingForFocus)
+        assertEquals(listOf("start", "stop"), focusedListener.events)
+
+        focusedPlayer.failSetDataSource = true
+        focused.play("https://example.com/bad.mp3")
+        assertEquals(State.IDLE, focused.state)
+        assertFalse(focused.isWaitingForFocus)
+        assertEquals(listOf("start", "stop", "stop"), focusedListener.events)
         assertEquals(emptyList<String>(), focusedPlayer.violations)
     }
 }

@@ -26,10 +26,14 @@ import java.util.concurrent.TimeUnit
  * - Cancelling the caller cancels the request.
  */
 class FeedFetcher(
-    private val client: OkHttpClient,
+    client: OkHttpClient,
     val url: String,
     private val maxBytes: Long = MAX_FEED_BYTES,
 ) {
+    private val client = client.newBuilder()
+        .followSslRedirects(false)
+        .build()
+
     /**
      * @return the body's bytes.
      * @throws SmodrDataException for an HTTP error, an empty or oversized body, or a network failure.
@@ -83,8 +87,11 @@ class FeedFetcher(
 
         private const val READ_SIZE = 64L * 1024
 
-        /** [base] with a timeout over the whole call, so a slow body can't hold a fetch open. */
+        /** [base] with a timeout over the whole call and no cross-scheme SSL redirects. */
         fun boundedClient(base: OkHttpClient): OkHttpClient =
-            base.newBuilder().callTimeout(CALL_TIMEOUT_SECONDS, TimeUnit.SECONDS).build()
+            base.newBuilder()
+                .callTimeout(CALL_TIMEOUT_SECONDS, TimeUnit.SECONDS)
+                .followSslRedirects(false)
+                .build()
     }
 }
