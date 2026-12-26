@@ -635,6 +635,8 @@ class PlaybackControllerTest {
         focused.resume()
         assertEquals(StrictPlayer.S.PAUSED, focusedPlayer.state)
         assertFalse(focus.registered)
+        assertFalse(focused.isWaitingForFocus)
+        assertEquals(listOf("start", "stop", "stop"), focusedListener.events)
 
         // Focus was refused and abandoned; a queued gain callback must ask again
         // rather than treating the abandoned request as still registered.

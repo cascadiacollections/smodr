@@ -112,7 +112,8 @@ class PlaybackController<S : Any>(
 
     /** Paused by a transient focus loss (a call, say) and resumes when focus comes back. */
     val isWaitingForFocus: Boolean
-        get() = resumeOnFocusGain
+        // A queued gain can still retry after refusal, but the service has no active request to wait for.
+        get() = resumeOnFocusGain && focusRequested
 
     /** Whether an episode is loaded, loading or can be retried, so there is something to resume. */
     val hasEpisode: Boolean
@@ -175,7 +176,7 @@ class PlaybackController<S : Any>(
 
     /** A pause by the listener (or headphones unplugged): playback stays paused and focus goes back. */
     fun pause() {
-        val wasWaitingForFocus = resumeOnFocusGain
+        val wasWaitingForFocus = isWaitingForFocus
         resumeOnFocusGain = false
         val notified = pausePlayback()
         abandonFocus()
@@ -331,7 +332,7 @@ class PlaybackController<S : Any>(
     fun onError(what: Int, extra: Int): Boolean {
         if (state == State.RELEASED) return true
         log("Playback error what=$what extra=$extra in $state", null)
-        val wasActive = state == State.STARTED || (state == State.PREPARING && playWhenReady) || resumeOnFocusGain
+        val wasActive = state == State.STARTED || (state == State.PREPARING && playWhenReady) || isWaitingForFocus
         // The player can't be asked for its position in the Error state; use the last one read.
         if (state == State.PREPARED || state == State.STARTED || state == State.PAUSED) resumeAt = lastKnownPosition
         engine.reset()
@@ -376,13 +377,13 @@ class PlaybackController<S : Any>(
     private fun start() {
         if (!holdsFocus) {
             if (!focus.request()) {
+                val wasWaiting = state == State.PREPARING || playWhenReady || isWaitingForFocus
                 // A call is in progress, say. Stay paused rather than play over it. The refused
                 // request is given back too: AudioManager kept its listener, which held the
                 // whole service after it was destroyed (LeakCanary, Pixel 10).
                 focusRequested = false
                 focus.abandon()
                 log("Audio focus refused; not starting", null)
-                val wasWaiting = state == State.PREPARING || playWhenReady
                 playWhenReady = false
                 if (wasWaiting) listener?.onStopPlayback()
                 return
