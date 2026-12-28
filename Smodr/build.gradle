@@ -103,8 +103,8 @@ tasks.withType(KotlinCompile).configureEach {
 }
 
 dependencies {
-    implementation 'androidx.fragment:fragment-ktx:1.9.1'
-    implementation("androidx.core:core-ktx:1.19.1")
+    implementation 'androidx.fragment:fragment-ktx:1.9.2'
+    implementation("androidx.core:core-ktx:1.20.0")
     implementation 'com.google.android.gms:play-services-oss-licenses:17.5.3'
     implementation 'io.reactivex.rxjava3:rxjava:3.1.12'
     implementation 'androidx.room:room-runtime:2.8.5'
@@ -129,7 +129,7 @@ dependencies {
     implementation 'com.google.firebase:firebase-crashlytics'
     implementation 'com.google.firebase:firebase-perf'
     // Ads & App Indexing are not provided via Firebase BOM; use explicit Google Play Services / Firebase versions
-    implementation 'com.google.android.gms:play-services-ads:25.5.0'
+    implementation 'com.google.android.gms:play-services-ads:25.6.0'
     implementation 'com.google.firebase:firebase-appindexing:20.0.0'
     // Removed deprecated firebase-core and firebase-crash (Crashlytics supersedes)
     api 'com.google.android.gms:play-services-measurement-base:24.0.0'
